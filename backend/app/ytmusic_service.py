@@ -533,15 +533,19 @@ def _get_cookies_file() -> str | None:
     return str(cookie_path)
 
 
-def resolve_audio_stream(video_id: str) -> dict[str, Any]:
+def resolve_audio_stream(video_id: str, blocking: bool = True) -> dict[str, Any] | None:
     """Resolve a direct audio-only stream URL via yt-dlp with an in-memory TTL cache."""
     now = time.time()
     cached = _STREAM_CACHE.get(video_id)
     if cached and now < cached["expires_at"]:
         return cached
 
-    # Serialize yt-dlp + Deno solver calls so 512MB Render containers never OOM
-    with _STREAM_LOCK:
+    # Serialize yt-dlp + Deno solver calls so 512MB Render containers never OOM;
+    # background prefetch uses blocking=False so it never delays user-clicked streams.
+    acquired = _STREAM_LOCK.acquire(blocking=blocking)
+    if not acquired:
+        return None
+    try:
         now = time.time()
         cached = _STREAM_CACHE.get(video_id)
         if cached and now < cached["expires_at"]:
@@ -553,14 +557,14 @@ def resolve_audio_stream(video_id: str) -> dict[str, Any]:
             "no_warnings": True,
             "noplaylist": True,
             "extract_flat": False,
-            "socket_timeout": 10,
+            "socket_timeout": 8,
             "retries": 1,
         }
         cookie_file = _get_cookies_file()
         if cookie_file:
             ydl_opts["cookiefile"] = cookie_file
             ydl_opts["js_runtimes"] = {"deno": {}, "node": {}}
-            ydl_opts["remote_components"] = ["ejs:github"]
+            # yt-dlp[default] bundles yt-dlp-ejs locally, avoiding slow GitHub fetches
         url = f"https://www.youtube.com/watch?v={video_id}"
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -585,3 +589,5 @@ def resolve_audio_stream(video_id: str) -> dict[str, Any]:
         }
         _STREAM_CACHE[video_id] = entry
         return entry
+    finally:
+        _STREAM_LOCK.release()

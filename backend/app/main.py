@@ -326,8 +326,8 @@ def lyrics_search(title: str = Query(...), artist: str = Query("")) -> dict[str,
 @app.post("/api/prefetch/{video_id}")
 async def prefetch_audio(video_id: str) -> dict[str, bool]:
     try:
-        await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, video_id)
-        return {"prefetched": True}
+        res = await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, video_id, False)
+        return {"prefetched": bool(res)}
     except Exception:
         return {"prefetched": False}
 

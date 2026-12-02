@@ -532,12 +532,15 @@ export function App() {
     return () => window.clearInterval(id);
   }, [showToast, sleepEndAt]);
 
-  // Prefetch next track's stream URL in the background for instant transitions
+  // Prefetch next track's stream URL 3.5s after current track is playing so it never contends with user clicks
   useEffect(() => {
-    if (queue.length > 0) {
-      api.prefetch(queue[0].video_id);
-    }
-  }, [queue]);
+    if (!isPlaying || queue.length === 0) return;
+    const nextId = queue[0].video_id;
+    const timer = window.setTimeout(() => {
+      api.prefetch(nextId);
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [isPlaying, queue]);
 
   // Fetch lyrics when drawer or NowPlaying opens (also fetch synced lyrics from lrclib)
   useEffect(() => {
