@@ -14,7 +14,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
 COPY app ./app
 RUN mkdir -p /app/data
 
-# Hugging Face Spaces uses port 7860; Render/Railway inject $PORT
+# Cap Deno V8 heap so 512MB free-tier containers never OOM
+ENV DENO_V8_FLAGS="--max-old-space-size=128"
 ENV PORT=7860
 EXPOSE 7860
 

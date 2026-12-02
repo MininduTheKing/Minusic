@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import base64
 import os
 from pathlib import Path
+import threading
 import time
 from typing import Any
 
@@ -18,6 +19,7 @@ _ytm = YTMusic()
 # In-memory caches
 _STREAM_CACHE: dict[str, dict[str, Any]] = {}
 _STREAM_TTL_SECONDS = 3 * 3600  # 3 hours
+_STREAM_LOCK = threading.Lock()
 
 _RADIO_CACHE: dict[str, dict[str, Any]] = {}
 _RADIO_TTL_SECONDS = 900  # 15 minutes
