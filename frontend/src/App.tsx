@@ -33,7 +33,6 @@ import type {
   DiscoverItem,
   DiscoverShelf,
   FavoriteArtist,
-  MoodItem,
   PlaylistDetail,
   SyncedLyricLine,
   Track,
@@ -77,7 +76,6 @@ export function App() {
 
   // Discover & History
   const [shelves, setShelves] = useState<DiscoverShelf[]>([]);
-  const [moods, setMoods] = useState<MoodItem[]>([]);
   const [recentHistory, setRecentHistory] = useState<Track[]>([]);
   const [discoverLoading, setDiscoverLoading] = useState(true);
 
@@ -301,7 +299,6 @@ export function App() {
       .discover()
       .then((res) => {
         setShelves(res.shelves);
-        setMoods(res.moods);
       })
       .catch(() => {})
       .finally(() => setDiscoverLoading(false));
@@ -976,14 +973,18 @@ export function App() {
                 </div>
 
                 {/* Recently Played */}
-                {recentHistory.length > 0 && (
-                  <section>
-                    <h2
-                      className="mb-3 text-[22px] font-semibold text-[#E6EDE3]"
-                      style={{ fontFamily: 'var(--font-display)' }}
-                    >
-                      Recently played
-                    </h2>
+                <section>
+                  <h2
+                    className="mb-3 text-[22px] font-semibold text-[#E6EDE3]"
+                    style={{ fontFamily: 'var(--font-display)' }}
+                  >
+                    Recently played
+                  </h2>
+                  {recentHistory.length === 0 ? (
+                    <p className="text-[13px] text-[#6F7872]">
+                      Songs you play will appear here.
+                    </p>
+                  ) : (
                     <div className="flex overflow-x-auto snap-x snap-mandatory gap-3 pb-1 no-scrollbar md:grid md:grid-cols-3 lg:grid-cols-6">
                       {recentHistory.slice(0, 6).map((t) => (
                         <button
@@ -1013,37 +1014,8 @@ export function App() {
                         </button>
                       ))}
                     </div>
-                  </section>
-                )}
-
-                {/* Mood Pills */}
-                {moods.length > 0 && (
-                  <section>
-                    <h2
-                      className="mb-3 text-[22px] font-semibold text-[#E6EDE3]"
-                      style={{ fontFamily: 'var(--font-display)' }}
-                    >
-                      Moods & moments
-                    </h2>
-                    <div className="flex flex-wrap gap-2">
-                      {moods.map((m) => (
-                        <button
-                          key={m.params}
-                          type="button"
-                          onClick={() => {
-                            setSearchQuery(m.title);
-                            setSearchFilter('playlists');
-                            navigate({ type: 'search' });
-                            api.moodPlaylists(m.params).then((r) => setSearchResults(r.items));
-                          }}
-                          className="rounded-full border border-[#2C312E] bg-[#1A1D1B] px-4 py-1.5 text-[13px] text-[#A3ACA5] hover:border-[#8FB59E]/50 hover:bg-[#242825] hover:text-[#E6EDE3] active:scale-95 transition-all"
-                        >
-                          {m.title}
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                )}
+                  )}
+                </section>
 
                 {/* Artist Mixes & Radios (replaces generic New Releases) */}
                 <section>
