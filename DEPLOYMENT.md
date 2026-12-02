@@ -19,7 +19,10 @@ Deploy Minusic for **\$0** (no credit card required) so you, your girlfriend, an
 4. Under **Environment Variables**, add:
    - `MINUSIC_AUTH_SECRET`: any long random secret string
    - `MINUSIC_GOOGLE_CLIENT_ID`: `<your-google-oauth-client-id>.apps.googleusercontent.com`
-   - *(Optional, only if YouTube ever challenges the cloud IP)* `MINUSIC_YT_COOKIES_B64`: base64-encoded `cookies.txt` from a secondary Google account.
+   - **Persistent Cloud Database (Recommended — \$0 via [Turso](https://turso.tech)):**
+     - `MINUSIC_TURSO_URL`: `libsql://<your-db>.turso.io`
+     - `MINUSIC_TURSO_TOKEN`: your Turso database token
+   - *(Optional, if YouTube challenges Render's cloud IP)* `MINUSIC_YT_COOKIES_B64`: base64-encoded `cookies.txt` from a secondary Google account.
 5. Click **Create Web Service** and copy your live URL (e.g. `https://minusic-api.onrender.com`).
 
 *(Free tier sleeps after 15 minutes of inactivity and wakes up in ~30 seconds on the first request.)*

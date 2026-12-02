@@ -1,18 +1,118 @@
-"""SQLite persistence for Minusic multi-user personal libraries."""
+"""SQLite + optional Turso (libSQL HTTP) persistence for Minusic multi-user personal libraries."""
 
 from __future__ import annotations
 
-import os
-import sqlite3
-import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import os
 from pathlib import Path
+import sqlite3
 from typing import Any
+import uuid
+
+import httpx
 
 DB_PATH = Path(os.getenv("MINUSIC_DB_PATH", Path(__file__).resolve().parent.parent / "data" / "minusic.db"))
 
 AVATAR_COLORS = ["#8FB59E", "#6B98A0", "#CBB27A", "#A6C7B3", "#C98A82"]
+
+
+def _turso_config() -> tuple[str, str] | None:
+    url = os.getenv("MINUSIC_TURSO_URL", "").strip()
+    token = os.getenv("MINUSIC_TURSO_TOKEN", "").strip()
+    if not url or not token:
+        return None
+    if url.startswith("libsql://"):
+        url = "https://" + url[len("libsql://") :]
+    return url.rstrip("/") + "/v2/pipeline", token
+
+
+def _encode_arg(val: Any) -> dict[str, Any]:
+    if val is None:
+        return {"type": "null"}
+    if isinstance(val, bool):
+        return {"type": "integer", "value": str(int(val))}
+    if isinstance(val, int):
+        return {"type": "integer", "value": str(val)}
+    if isinstance(val, float):
+        return {"type": "float", "value": val}
+    return {"type": "text", "value": str(val)}
+
+
+def _decode_cell(cell: dict[str, Any]) -> Any:
+    t = cell.get("type")
+    if t == "null":
+        return None
+    val = cell.get("value")
+    if t == "integer" and val is not None:
+        return int(val)
+    if t == "float" and val is not None:
+        return float(val)
+    return val
+
+
+class _TursoCursor:
+    def __init__(self, rows: list[dict[str, Any]], rowcount: int = 0) -> None:
+        self._rows = rows
+        self.rowcount = rowcount
+
+    def fetchone(self) -> dict[str, Any] | None:
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list[dict[str, Any]]:
+        return self._rows
+
+
+class _TursoConnection:
+    """Minimal sqlite3-compatible wrapper over Turso's /v2/pipeline HTTP API."""
+
+    def __init__(self, pipeline_url: str, token: str) -> None:
+        self._url = pipeline_url
+        self._client = httpx.Client(
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            timeout=15.0,
+        )
+
+    def _run_batch(self, stmts: list[tuple[str, tuple[Any, ...]]]) -> list[_TursoCursor]:
+        requests: list[dict[str, Any]] = [
+            {
+                "type": "execute",
+                "stmt": {"sql": sql, "args": [_encode_arg(a) for a in params]},
+            }
+            for sql, params in stmts
+        ]
+        requests.append({"type": "close"})
+        resp = self._client.post(self._url, json={"requests": requests})
+        resp.raise_for_status()
+        data = resp.json()
+        cursors: list[_TursoCursor] = []
+        for item in data.get("results", []):
+            if item.get("type") == "error":
+                raise RuntimeError(item.get("error", {}).get("message", "Turso query error"))
+            exec_res = (item.get("response") or {}).get("result")
+            if not exec_res:
+                continue
+            cols = [c["name"] for c in exec_res.get("cols", [])]
+            parsed_rows = [
+                {cols[i]: _decode_cell(cell) for i, cell in enumerate(row)}
+                for row in exec_res.get("rows", [])
+            ]
+            cursors.append(_TursoCursor(parsed_rows, int(exec_res.get("affected_row_count", 0))))
+        return cursors
+
+    def execute(self, sql: str, params: tuple[Any, ...] = ()) -> _TursoCursor:
+        return self._run_batch([(sql, params)])[0]
+
+    def executescript(self, script: str) -> None:
+        stmts = [(s.strip(), ()) for s in script.split(";") if s.strip()]
+        if stmts:
+            self._run_batch(stmts)
+
+    def commit(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self._client.close()
 
 
 def _now_iso() -> str:
@@ -21,6 +121,16 @@ def _now_iso() -> str:
 
 @contextmanager
 def get_conn():
+    turso = _turso_config()
+    if turso:
+        conn = _TursoConnection(turso[0], turso[1])
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+        return
+
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -182,7 +292,8 @@ def init_db() -> None:
 
 def count_users() -> int:
     with get_conn() as conn:
-        return int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0])
+        row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+        return int(row["cnt"] if row else 0)
 
 
 def create_user(username: str, display_name: str, password_hash: str) -> dict[str, Any]:
@@ -193,7 +304,8 @@ def create_user(username: str, display_name: str, password_hash: str) -> dict[st
     color = AVATAR_COLORS[sum(ord(c) for c in clean_user) % len(AVATAR_COLORS)]
 
     with get_conn() as conn:
-        is_first = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]) == 0
+        cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+        is_first = int(cnt_row["cnt"] if cnt_row else 0) == 0
         conn.execute(
             """
             INSERT INTO users (id, username, display_name, password_hash, avatar_color, created_at)
@@ -299,7 +411,8 @@ def get_or_create_google_user(
         uid = str(uuid.uuid4())[:10]
         now = _now_iso()
         color = AVATAR_COLORS[sum(ord(c) for c in candidate) % len(AVATAR_COLORS)]
-        is_first = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]) == 0
+        cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()
+        is_first = int(cnt_row["cnt"] if cnt_row else 0) == 0
         conn.execute(
             """
             INSERT INTO users (id, username, display_name, password_hash, avatar_color, email, google_sub, avatar_url, created_at)
@@ -449,9 +562,11 @@ def add_track_to_playlist(playlist_id: str, track: dict[str, Any], user_id: str 
         ).fetchone()
         if not pl:
             return False
-        max_pos = conn.execute(
-            "SELECT COALESCE(MAX(position), 0) FROM playlist_tracks WHERE playlist_id = ?", (playlist_id,)
-        ).fetchone()[0]
+        max_pos_row = conn.execute(
+            "SELECT COALESCE(MAX(position), 0) AS m FROM playlist_tracks WHERE playlist_id = ?",
+            (playlist_id,),
+        ).fetchone()
+        max_pos = max_pos_row["m"] if max_pos_row else 0
         conn.execute(
             """
             INSERT INTO playlist_tracks (playlist_id, video_id, title, artist, album, duration, thumbnail, position, added_at)
