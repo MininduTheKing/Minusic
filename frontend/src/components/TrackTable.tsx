@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { Heart, MoreHorizontal, Pause, Play } from 'lucide-react';
+import { api } from '../api';
 import type { Track } from '../types';
 import { TrackArt } from './TrackArt';
 
@@ -27,6 +28,7 @@ export function TrackTable({
   onRemoveFromPlaylist,
 }: TrackTableProps) {
   const longPressRef = useRef<number | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
 
   if (tracks.length === 0) {
     return (
@@ -63,6 +65,18 @@ export function TrackTable({
             <div
               key={menuKey}
               onDoubleClick={() => (isCurrent ? onTogglePlay() : onPlayTrack(track, tracks))}
+              onMouseEnter={() => {
+                if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+                hoverTimerRef.current = window.setTimeout(() => {
+                  api.prefetch(track.video_id);
+                }, 150);
+              }}
+              onMouseLeave={() => {
+                if (hoverTimerRef.current) {
+                  window.clearTimeout(hoverTimerRef.current);
+                  hoverTimerRef.current = null;
+                }
+              }}
               onContextMenu={(e) => {
                 e.preventDefault();
                 onOpenContextMenu(

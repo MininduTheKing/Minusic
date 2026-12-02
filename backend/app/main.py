@@ -98,6 +98,10 @@ class UpdateProfilePayload(BaseModel):
     username: str | None = None
 
 
+class PrefetchBatchPayload(BaseModel):
+    video_ids: list[str]
+
+
 def _get_google_client_id() -> str:
     return os.getenv("MINUSIC_GOOGLE_CLIENT_ID", "").strip()
 
@@ -332,6 +336,22 @@ async def prefetch_audio(video_id: str) -> dict[str, bool]:
         return {"prefetched": False}
 
 
+@app.post("/api/prefetch-batch")
+async def prefetch_batch(payload: PrefetchBatchPayload) -> dict[str, int]:
+    """Warm up to 3 uncached tracks in the background without blocking user-clicked streams."""
+    warmed = 0
+    for vid in payload.video_ids[:3]:
+        if not vid or vid in ytmusic_service._STREAM_CACHE:
+            continue
+        try:
+            res = await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, vid, False)
+            if res:
+                warmed += 1
+        except Exception:
+            continue
+    return {"warmed": warmed}
+
+
 @app.get("/api/stream/{video_id}")
 async def stream_audio(video_id: str, request: Request):
     try:
@@ -379,7 +399,7 @@ async def stream_audio(video_id: str, request: Request):
 
     async def body_iterator():
         try:
-            async for chunk in upstream_resp.aiter_bytes(chunk_size=65536):
+            async for chunk in upstream_resp.aiter_bytes(chunk_size=131072):
                 yield chunk
         finally:
             await upstream_resp.aclose()

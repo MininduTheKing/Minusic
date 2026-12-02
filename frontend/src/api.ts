@@ -115,6 +115,13 @@ export const api = {
   prefetch: (videoId: string) =>
     fetch(`${API_BASE}/api/prefetch/${encodeURIComponent(videoId)}`, { method: 'POST' }).catch(() => {}),
 
+  prefetchBatch: (videoIds: string[]) =>
+    fetch(`${API_BASE}/api/prefetch-batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ video_ids: videoIds.slice(0, 3) }),
+    }).catch(() => {}),
+
   // Library
   getLikes: () => request<{ tracks: Track[] }>('/api/library/likes'),
   likeTrack: (track: Track) =>

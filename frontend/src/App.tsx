@@ -532,6 +532,16 @@ export function App() {
     return () => window.clearInterval(id);
   }, [showToast, sleepEndAt]);
 
+  // Pre-warm top 2 recently played tracks in background after initial load
+  useEffect(() => {
+    if (!currentUser || recentHistory.length === 0) return;
+    const ids = recentHistory.slice(0, 2).map((t) => t.video_id);
+    const timer = window.setTimeout(() => {
+      api.prefetchBatch(ids);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [currentUser, recentHistory]);
+
   // Prefetch next track's stream URL 3.5s after current track is playing so it never contends with user clicks
   useEffect(() => {
     if (!isPlaying || queue.length === 0) return;
@@ -593,6 +603,10 @@ export function App() {
       try {
         const res = await api.search(trimmed, filter);
         setSearchResults(res.items);
+        if (filter === 'songs' && res.items.length > 0) {
+          const topIds = res.items.slice(0, 2).map((t: any) => t.video_id).filter(Boolean);
+          if (topIds.length > 0) api.prefetchBatch(topIds);
+        }
       } catch {
         setErrorMsg("Couldn't complete search. Try again.");
       } finally {
