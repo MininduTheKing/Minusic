@@ -539,7 +539,7 @@ def resolve_audio_stream(video_id: str) -> dict[str, Any]:
         return cached
 
     ydl_opts: dict[str, Any] = {
-        "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+        "format": "bestaudio/best",
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,

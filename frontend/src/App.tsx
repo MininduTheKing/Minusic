@@ -867,9 +867,12 @@ export function App() {
           }
         }}
         onError={() => {
+          const wasPlaying = isPlaying;
           setIsAudioLoading(false);
           setIsPlaying(false);
-          setErrorMsg("Couldn't play this track. Skipping or try another.");
+          if (wasPlaying) {
+            setErrorMsg("Couldn't play this track. Skipping or try another.");
+          }
         }}
       />
 
