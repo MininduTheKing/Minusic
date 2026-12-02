@@ -1,0 +1,17 @@
+{
+  "name": "Minusic",
+  "short_name": "Minusic",
+  "description": "Music, quietly.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0D0C",
+  "theme_color": "#121413",
+  "icons": [
+    {
+      "src": "/assets/minusic-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

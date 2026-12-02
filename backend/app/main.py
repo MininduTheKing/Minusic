@@ -1,0 +1,514 @@
+"""FastAPI backend for Minusic."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+import os
+from pathlib import Path
+from typing import Any
+
+import anyio
+from dotenv import load_dotenv
+import httpx
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from . import auth, db, ytmusic_service
+
+_http_client: httpx.AsyncClient | None = None
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global _http_client
+    db.init_db()
+    _http_client = httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=30.0,
+        limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
+    )
+    try:
+        yield
+    finally:
+        await _http_client.aclose()
+        _http_client = None
+
+
+app = FastAPI(title="Minusic API", version="0.1.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class TrackPayload(BaseModel):
+    video_id: str
+    title: str
+    artist: str
+    album: str = ""
+    duration: str = ""
+    thumbnail: str = ""
+
+
+class PlaylistCreate(BaseModel):
+    name: str
+    description: str = ""
+
+
+class ImportPlaylistPayload(BaseModel):
+    url: str
+    name: str = ""
+
+
+class ArtistPayload(BaseModel):
+    name: str
+    thumbnail: str = ""
+
+
+class RegisterPayload(BaseModel):
+    username: str
+    display_name: str = ""
+    password: str
+
+
+class LoginPayload(BaseModel):
+    username: str
+    password: str
+
+
+class GoogleAuthPayload(BaseModel):
+    credential: str
+
+
+class SetPasswordPayload(BaseModel):
+    new_password: str
+    current_password: str = ""
+
+
+class UpdateProfilePayload(BaseModel):
+    display_name: str | None = None
+    username: str | None = None
+
+
+def _get_google_client_id() -> str:
+    return os.getenv("MINUSIC_GOOGLE_CLIENT_ID", "").strip()
+
+
+def get_current_user_id(authorization: str | None = Header(default=None)) -> str:
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        data = auth.verify_token(token)
+        if data and data.get("uid"):
+            user = db.get_user_by_id(data["uid"])
+            if user:
+                return user["id"]
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    if db.count_users() == 0:
+        return "default"
+    raise HTTPException(status_code=401, detail="Please sign in to access your library.")
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok", "app": "minusic"}
+
+
+# --- Auth ---
+
+
+@app.get("/api/auth/status")
+def auth_status() -> dict[str, Any]:
+    return {
+        "has_users": db.count_users() > 0,
+        "google_client_id": _get_google_client_id(),
+    }
+
+
+@app.post("/api/auth/google")
+async def google_login(payload: GoogleAuthPayload) -> dict[str, Any]:
+    client_id = _get_google_client_id()
+    if not client_id:
+        raise HTTPException(
+            status_code=501,
+            detail="Google Sign-In is not configured yet. Set MINUSIC_GOOGLE_CLIENT_ID on the server.",
+        )
+
+    client = _http_client or httpx.AsyncClient(timeout=10.0)
+    owns_client = _http_client is None
+    try:
+        resp = await client.get(
+            "https://oauth2.googleapis.com/tokeninfo",
+            params={"id_token": payload.credential},
+        )
+    finally:
+        if owns_client:
+            await client.aclose()
+
+    if resp.status_code != 200:
+        raise HTTPException(status_code=401, detail="Invalid Google token.")
+
+    info = resp.json()
+    if info.get("aud") != client_id:
+        raise HTTPException(status_code=401, detail="Google token audience mismatch.")
+    if str(info.get("email_verified", "")).lower() != "true":
+        raise HTTPException(status_code=401, detail="Google email is not verified.")
+
+    user = db.get_or_create_google_user(
+        google_sub=info["sub"],
+        email=info.get("email", ""),
+        display_name=info.get("name", "") or info.get("email", ""),
+        avatar_url=info.get("picture", ""),
+    )
+    token = auth.create_token(user["id"], user["username"])
+    return {"token": token, "user": user}
+
+
+@app.post("/api/auth/register")
+def register(payload: RegisterPayload) -> dict[str, Any]:
+    username = payload.username.strip().lower()
+    if len(username) < 2 or " " in username:
+        raise HTTPException(status_code=400, detail="Username must be at least 2 characters with no spaces.")
+    if len(payload.password) < 4:
+        raise HTTPException(status_code=400, detail="Password must be at least 4 characters.")
+    if db.get_user_by_username(username):
+        raise HTTPException(status_code=409, detail="That username is already taken.")
+    user = db.create_user(username, payload.display_name or username, auth.hash_password(payload.password))
+    token = auth.create_token(user["id"], user["username"])
+    return {"token": token, "user": user}
+
+
+@app.post("/api/auth/login")
+def login(payload: LoginPayload) -> dict[str, Any]:
+    row = db.get_user_by_username(payload.username)
+    if not row or not auth.verify_password(payload.password, row["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid username or password.")
+    user = {k: v for k, v in row.items() if k != "password_hash"}
+    token = auth.create_token(user["id"], user["username"])
+    return {"token": token, "user": user}
+
+
+@app.get("/api/auth/me")
+def me(user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
+    if user_id == "default":
+        return {"user": None}
+    user = db.get_user_by_id(user_id)
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found.")
+    return {"user": user}
+
+
+@app.post("/api/auth/password")
+def set_app_password(
+    payload: SetPasswordPayload, user_id: str = Depends(get_current_user_id)
+) -> dict[str, Any]:
+    if user_id == "default":
+        raise HTTPException(status_code=401, detail="Please sign in first.")
+    if len(payload.new_password) < 4:
+        raise HTTPException(status_code=400, detail="App password must be at least 4 characters.")
+
+    existing_hash = db.get_user_password_hash(user_id)
+    if existing_hash:
+        if not payload.current_password or not auth.verify_password(
+            payload.current_password, existing_hash
+        ):
+            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+
+    db.update_user_password(user_id, auth.hash_password(payload.new_password))
+    return {"updated": True, "user": db.get_user_by_id(user_id)}
+
+
+@app.patch("/api/auth/profile")
+def update_profile(
+    payload: UpdateProfilePayload, user_id: str = Depends(get_current_user_id)
+) -> dict[str, Any]:
+    if user_id == "default":
+        raise HTTPException(status_code=401, detail="Please sign in first.")
+    clean_user = None
+    if payload.username is not None:
+        clean_user = payload.username.strip().lower()
+        if len(clean_user) < 2 or " " in clean_user:
+            raise HTTPException(
+                status_code=400, detail="Username must be at least 2 characters with no spaces."
+            )
+    if payload.display_name is not None and not payload.display_name.strip():
+        raise HTTPException(status_code=400, detail="Display name cannot be empty.")
+    try:
+        user = db.update_user_profile(
+            user_id, display_name=payload.display_name, username=clean_user
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"user": user}
+
+
+# --- Discovery & Search ---
+
+
+@app.get("/api/discover")
+def discover() -> dict[str, Any]:
+    return ytmusic_service.get_discover()
+
+
+@app.get("/api/moods/{params}")
+def mood_playlists(params: str) -> dict[str, Any]:
+    return {"items": ytmusic_service.get_mood_playlists(params)}
+
+
+@app.get("/api/search")
+def search(
+    q: str = Query(..., min_length=1),
+    filter: str = Query("songs"),
+    limit: int = Query(25, ge=1, le=50),
+) -> dict[str, Any]:
+    return ytmusic_service.search_music(q, filter_type=filter, limit=limit)
+
+
+@app.get("/api/ytm/playlist/{browse_id}")
+def ytm_playlist(browse_id: str) -> dict[str, Any]:
+    try:
+        return ytmusic_service.get_ytm_playlist(browse_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Couldn't load this playlist: {exc}") from exc
+
+
+@app.get("/api/ytm/album/{browse_id}")
+def ytm_album(browse_id: str) -> dict[str, Any]:
+    try:
+        return ytmusic_service.get_ytm_album(browse_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Couldn't load this album: {exc}") from exc
+
+
+@app.get("/api/radio/{video_id}")
+def radio(video_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    try:
+        uid = "default"
+        if authorization and authorization.lower().startswith("bearer "):
+            data = auth.verify_token(authorization.split(" ", 1)[1].strip())
+            if data and data.get("uid"):
+                uid = data["uid"]
+        likes = db.list_likes(user_id=uid)
+        history = db.get_recent_history(limit=6, user_id=uid)
+        seeds: list[str] = []
+        for item in [*likes[:4], *history[:4]]:
+            vid = item.get("video_id")
+            if vid and vid != video_id and vid not in seeds:
+                seeds.append(vid)
+        return ytmusic_service.get_radio(video_id, taste_seeds=seeds[:2])
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Couldn't load radio: {exc}") from exc
+
+
+@app.get("/api/lyrics/{browse_id}")
+def lyrics(browse_id: str) -> dict[str, Any]:
+    try:
+        return ytmusic_service.get_lyrics(browse_id)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=f"Lyrics unavailable: {exc}") from exc
+
+
+@app.get("/api/lyrics-search")
+def lyrics_search(title: str = Query(...), artist: str = Query("")) -> dict[str, Any]:
+    return ytmusic_service.find_lyrics_fallback(title=title, artist=artist)
+
+
+# --- Audio Streaming Proxy (supports HTTP Range for instant seeking) ---
+
+
+@app.post("/api/prefetch/{video_id}")
+async def prefetch_audio(video_id: str) -> dict[str, bool]:
+    try:
+        await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, video_id)
+        return {"prefetched": True}
+    except Exception:
+        return {"prefetched": False}
+
+
+@app.get("/api/stream/{video_id}")
+async def stream_audio(video_id: str, request: Request):
+    try:
+        stream_info = await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, video_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Couldn't resolve audio stream: {exc}") from exc
+
+    upstream_headers = dict(stream_info.get("http_headers") or {})
+    range_header = request.headers.get("range")
+    if range_header:
+        upstream_headers["Range"] = range_header
+
+    client = _http_client or httpx.AsyncClient(follow_redirects=True, timeout=30.0)
+    owns_client = _http_client is None
+    req = client.build_request("GET", stream_info["url"], headers=upstream_headers)
+    upstream_resp = await client.send(req, stream=True)
+
+    # If cached URL expired early (403/410), clear cache and retry once
+    if upstream_resp.status_code in (403, 410):
+        await upstream_resp.aclose()
+        ytmusic_service._STREAM_CACHE.pop(video_id, None)
+        stream_info = await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, video_id)
+        upstream_headers = dict(stream_info.get("http_headers") or {})
+        if range_header:
+            upstream_headers["Range"] = range_header
+        req = client.build_request("GET", stream_info["url"], headers=upstream_headers)
+        upstream_resp = await client.send(req, stream=True)
+
+    if upstream_resp.status_code >= 400:
+        await upstream_resp.aclose()
+        if owns_client:
+            await client.aclose()
+        raise HTTPException(status_code=502, detail="Audio upstream returned an error")
+
+    resp_headers: dict[str, str] = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+    }
+    for h in ("content-length", "content-range"):
+        if h in upstream_resp.headers:
+            resp_headers[h.title()] = upstream_resp.headers[h]
+
+    content_type = upstream_resp.headers.get("content-type", stream_info["mime_type"])
+
+    async def body_iterator():
+        try:
+            async for chunk in upstream_resp.aiter_bytes(chunk_size=65536):
+                yield chunk
+        finally:
+            await upstream_resp.aclose()
+            if owns_client:
+                await client.aclose()
+
+    return StreamingResponse(
+        body_iterator(),
+        status_code=upstream_resp.status_code,
+        headers=resp_headers,
+        media_type=content_type,
+    )
+
+
+# --- Personal Library (SQLite, scoped per user) ---
+
+
+@app.get("/api/library/likes")
+def get_likes(user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
+    return {"tracks": db.list_likes(user_id=user_id)}
+
+
+@app.post("/api/library/likes")
+def like_track(track: TrackPayload, user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
+    return db.add_like(track.model_dump(), user_id=user_id)
+
+
+@app.delete("/api/library/likes/{video_id}")
+def unlike_track(video_id: str, user_id: str = Depends(get_current_user_id)) -> dict[str, bool]:
+    return {"removed": db.remove_like(video_id, user_id=user_id)}
+
+
+@app.get("/api/library/playlists")
+def get_playlists(user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
+    return {"playlists": db.list_playlists(user_id=user_id)}
+
+
+@app.post("/api/library/playlists")
+def create_playlist(payload: PlaylistCreate, user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
+    if not payload.name.strip():
+        raise HTTPException(status_code=400, detail="Playlist name cannot be empty")
+    return db.create_playlist(payload.name, payload.description, user_id=user_id)
+
+
+@app.post("/api/library/import")
+def import_playlist(payload: ImportPlaylistPayload, user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
+    try:
+        imported = ytmusic_service.import_playlist_from_url(payload.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Couldn't import playlist: {exc}") from exc
+
+    name = payload.name.strip() or imported["title"]
+    pl = db.create_playlist(name, imported["description"], user_id=user_id)
+    for track in imported["tracks"]:
+        db.add_track_to_playlist(pl["id"], track, user_id=user_id)
+    pl["track_count"] = len(imported["tracks"])
+    return {
+        "playlist": pl,
+        "imported_count": len(imported["tracks"]),
+        "total_found": imported["total_found"],
+    }
+
+
+@app.get("/api/library/playlists/{playlist_id}")
+def get_playlist_detail(playlist_id: str, user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
+    pl = db.get_playlist(playlist_id, user_id=user_id)
+    if not pl:
+        raise HTTPException(status_code=404, detail="Playlist not found")
+    return pl
+
+
+@app.delete("/api/library/playlists/{playlist_id}")
+def delete_playlist(playlist_id: str, user_id: str = Depends(get_current_user_id)) -> dict[str, bool]:
+    if not db.delete_playlist(playlist_id, user_id=user_id):
+        raise HTTPException(status_code=404, detail="Playlist not found")
+    return {"deleted": True}
+
+
+@app.post("/api/library/playlists/{playlist_id}/tracks")
+def add_playlist_track(
+    playlist_id: str, track: TrackPayload, user_id: str = Depends(get_current_user_id)
+) -> dict[str, bool]:
+    if not db.add_track_to_playlist(playlist_id, track.model_dump(), user_id=user_id):
+        raise HTTPException(status_code=404, detail="Playlist not found")
+    return {"added": True}
+
+
+@app.delete("/api/library/playlists/{playlist_id}/tracks/{video_id}")
+def remove_playlist_track(
+    playlist_id: str, video_id: str, user_id: str = Depends(get_current_user_id)
+) -> dict[str, bool]:
+    return {"removed": db.remove_track_from_playlist(playlist_id, video_id, user_id=user_id)}
+
+
+@app.get("/api/library/history")
+def get_history(user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
+    return {"tracks": db.get_recent_history(user_id=user_id)}
+
+
+@app.post("/api/library/history")
+def post_history(track: TrackPayload, user_id: str = Depends(get_current_user_id)) -> dict[str, bool]:
+    db.record_history(track.model_dump(), user_id=user_id)
+    return {"recorded": True}
+
+
+# --- Favorite Artists & Artist Mixes ---
+
+
+@app.get("/api/library/artists")
+def get_artists(user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
+    return {"artists": db.get_top_artists(limit=8, user_id=user_id)}
+
+
+@app.post("/api/library/artists")
+def add_artist(payload: ArtistPayload, user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
+    if not payload.name.strip():
+        raise HTTPException(status_code=400, detail="Artist name cannot be empty")
+    return db.add_favorite_artist(payload.name, payload.thumbnail, user_id=user_id)
+
+
+@app.delete("/api/library/artists/{artist_name}")
+def remove_artist(artist_name: str, user_id: str = Depends(get_current_user_id)) -> dict[str, bool]:
+    return {"removed": db.remove_favorite_artist(artist_name, user_id=user_id)}
+
+
+@app.get("/api/artist-mix/{artist_name}")
+def artist_mix(artist_name: str) -> dict[str, Any]:
+    try:
+        return ytmusic_service.get_artist_mix(artist_name)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Couldn't load artist mix: {exc}") from exc
