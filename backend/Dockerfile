@@ -2,12 +2,10 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
-# Install Node.js so yt-dlp can solve YouTube JS challenges in cloud containers
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends nodejs && \
-    rm -rf /var/lib/apt/lists/*
+# Install Deno (yt-dlp's primary supported JS runtime for YouTube EJS challenges)
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
 
-# Install Python dependencies
+# Install Python dependencies (yt-dlp[default] bundles yt-dlp-ejs)
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt

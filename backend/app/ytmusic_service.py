@@ -550,7 +550,7 @@ def resolve_audio_stream(video_id: str) -> dict[str, Any]:
     cookie_file = _get_cookies_file()
     if cookie_file:
         ydl_opts["cookiefile"] = cookie_file
-        ydl_opts["js_runtimes"] = {"node": {}}
+        ydl_opts["js_runtimes"] = {"deno": {}, "node": {}}
         ydl_opts["remote_components"] = ["ejs:github"]
     url = f"https://www.youtube.com/watch?v={video_id}"
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
