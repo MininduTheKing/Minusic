@@ -540,41 +540,48 @@ def resolve_audio_stream(video_id: str) -> dict[str, Any]:
     if cached and now < cached["expires_at"]:
         return cached
 
-    ydl_opts: dict[str, Any] = {
-        "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "extract_flat": False,
-        "socket_timeout": 10,
-        "retries": 1,
-    }
-    cookie_file = _get_cookies_file()
-    if cookie_file:
-        ydl_opts["cookiefile"] = cookie_file
-        ydl_opts["js_runtimes"] = {"deno": {}, "node": {}}
-        ydl_opts["remote_components"] = ["ejs:github"]
-    url = f"https://www.youtube.com/watch?v={video_id}"
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=False)
+    # Serialize yt-dlp + Deno solver calls so 512MB Render containers never OOM
+    with _STREAM_LOCK:
+        now = time.time()
+        cached = _STREAM_CACHE.get(video_id)
+        if cached and now < cached["expires_at"]:
+            return cached
 
-    stream_url = info.get("url")
-    if not stream_url:
-        raise RuntimeError("No audio stream URL returned by yt-dlp")
+        ydl_opts: dict[str, Any] = {
+            "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "extract_flat": False,
+            "socket_timeout": 10,
+            "retries": 1,
+        }
+        cookie_file = _get_cookies_file()
+        if cookie_file:
+            ydl_opts["cookiefile"] = cookie_file
+            ydl_opts["js_runtimes"] = {"deno": {}, "node": {}}
+            ydl_opts["remote_components"] = ["ejs:github"]
+        url = f"https://www.youtube.com/watch?v={video_id}"
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
 
-    ext = info.get("ext", "webm")
-    mime_map = {
-        "m4a": "audio/mp4",
-        "mp4": "audio/mp4",
-        "webm": "audio/webm",
-        "opus": "audio/ogg",
-        "ogg": "audio/ogg",
-    }
-    entry = {
-        "url": stream_url,
-        "mime_type": mime_map.get(ext, "audio/webm"),
-        "http_headers": info.get("http_headers") or {},
-        "expires_at": now + _STREAM_TTL_SECONDS,
-    }
-    _STREAM_CACHE[video_id] = entry
-    return entry
+        stream_url = info.get("url")
+        if not stream_url:
+            raise RuntimeError("No audio stream URL returned by yt-dlp")
+
+        ext = info.get("ext", "webm")
+        mime_map = {
+            "m4a": "audio/mp4",
+            "mp4": "audio/mp4",
+            "webm": "audio/webm",
+            "opus": "audio/ogg",
+            "ogg": "audio/ogg",
+        }
+        entry = {
+            "url": stream_url,
+            "mime_type": mime_map.get(ext, "audio/webm"),
+            "http_headers": info.get("http_headers") or {},
+            "expires_at": now + _STREAM_TTL_SECONDS,
+        }
+        _STREAM_CACHE[video_id] = entry
+        return entry
