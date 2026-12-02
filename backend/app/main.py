@@ -337,6 +337,7 @@ async def stream_audio(video_id: str, request: Request):
     try:
         stream_info = await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, video_id)
     except Exception as exc:
+        print(f"[stream_audio] yt-dlp failed for {video_id}: {exc}", flush=True)
         raise HTTPException(status_code=502, detail=f"Couldn't resolve audio stream: {exc}") from exc
 
     upstream_headers = dict(stream_info.get("http_headers") or {})
