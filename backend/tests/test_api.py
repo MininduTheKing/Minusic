@@ -274,3 +274,16 @@ def test_user_listening_stats():
         assert data["top_artists"][0]["artist"] == "Thom Yorke"
         assert data["top_albums"][0]["album"] == "ANIMA"
         assert len(data["eras"]) >= 1
+
+
+def test_artist_profile_endpoint():
+    with TestClient(app) as client:
+        assert client.get("/api/artist").status_code == 400
+        res = client.get("/api/artist", params={"name": "Radiohead"})
+        assert res.status_code == 200
+        data = res.json()
+        assert data["name"] == "Radiohead"
+        assert data["browse_id"]
+        assert len(data["top_songs"]) > 0
+        assert len(data["albums"]) > 0
+        assert len(data["related_artists"]) > 0

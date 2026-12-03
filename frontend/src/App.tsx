@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, getAuthToken, setAuthToken } from './api';
+import { ArtistProfileView } from './components/ArtistProfileView';
 import { AuthScreen } from './components/AuthScreen';
 import { CreatePlaylistModal } from './components/CreatePlaylistModal';
 import { ImportPlaylistModal } from './components/ImportPlaylistModal';
@@ -32,6 +33,7 @@ import { TrackContextMenu } from './components/TrackContextMenu';
 import { TrackTable } from './components/TrackTable';
 import type {
   ActiveView,
+  ArtistProfile,
   DiscoverItem,
   DiscoverShelf,
   FavoriteArtist,
@@ -95,7 +97,7 @@ export function App() {
 
   // Search
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchFilter, setSearchFilter] = useState<'songs' | 'albums' | 'playlists'>('songs');
+  const [searchFilter, setSearchFilter] = useState<'songs' | 'artists' | 'albums' | 'playlists'>('songs');
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [recentSearches, setRecentSearches] = useState<string[]>(() => {
@@ -114,6 +116,8 @@ export function App() {
   const [newArtistName, setNewArtistName] = useState('');
   const [detailView, setDetailView] = useState<PlaylistDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [artistProfileData, setArtistProfileData] = useState<ArtistProfile | null>(null);
+  const [artistProfileLoading, setArtistProfileLoading] = useState(false);
   const [playlistFilter, setPlaylistFilter] = useState('');
 
   // Modals, Context Menu & Toasts
@@ -384,8 +388,17 @@ export function App() {
         .then(setDetailView)
         .catch(() => setDetailView(null))
         .finally(() => setDetailLoading(false));
+    } else if (activeView.type === 'artist-profile') {
+      setDetailView(null);
+      setArtistProfileLoading(true);
+      api
+        .artistProfile({ browseId: activeView.browseId, name: activeView.artistName })
+        .then(setArtistProfileData)
+        .catch(() => setArtistProfileData(null))
+        .finally(() => setArtistProfileLoading(false));
     } else {
       setDetailView(null);
+      setArtistProfileData(null);
     }
   }, [activeView]);
 
@@ -750,7 +763,7 @@ export function App() {
   };
 
   const runSearch = useCallback(
-    async (q: string, filter: 'songs' | 'albums' | 'playlists', recordRecent = false) => {
+    async (q: string, filter: 'songs' | 'artists' | 'albums' | 'playlists', recordRecent = false) => {
       const trimmed = q.trim();
       if (!trimmed) {
         setSearchResults([]);
@@ -1307,7 +1320,7 @@ export function App() {
                         >
                           <button
                             type="button"
-                            onClick={() => navigate({ type: 'artist-mix', artistName: artist.name })}
+                            onClick={() => navigate({ type: 'artist-profile', artistName: artist.name })}
                             className="w-full text-left"
                           >
                             <div className="relative mb-2.5 aspect-square overflow-hidden rounded-lg bg-[#121413]">
@@ -1448,8 +1461,8 @@ export function App() {
                       className="h-10 w-full rounded-full border border-[#2C312E] bg-[#1A1D1B]/80 pl-10 pr-4 text-[14px] text-[#E6EDE3] placeholder-[#6F7872] focus:border-[#8FB59E] focus:outline-none transition-colors"
                     />
                   </div>
-                  <div className="flex items-center gap-2">
-                    {(['songs', 'albums', 'playlists'] as const).map((f) => (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(['songs', 'artists', 'albums', 'playlists'] as const).map((f) => (
                       <button
                         key={f}
                         type="button"
@@ -1521,6 +1534,38 @@ export function App() {
                     onToggleLike={handleToggleLike}
                     onOpenContextMenu={openContextMenu}
                   />
+                ) : searchFilter === 'artists' ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                    {searchResults.map((item) => (
+                      <button
+                        key={item.browse_id}
+                        type="button"
+                        onClick={() =>
+                          navigate({
+                            type: 'artist-profile',
+                            browseId: item.browse_id,
+                            artistName: item.name,
+                          })
+                        }
+                        className="group flex flex-col items-center rounded-xl bg-[#1A1D1B] p-4 text-center hover:bg-[#242825] transition-colors"
+                      >
+                        <div className="mb-3 h-24 w-24 overflow-hidden rounded-full bg-[#121413] ring-1 ring-[#2C312E]">
+                          <img
+                            src={item.thumbnail || getCoverTemplate(item.browse_id)}
+                            alt={item.name}
+                            loading="lazy"
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
+                          />
+                        </div>
+                        <div className="w-full truncate text-[14px] font-medium text-[#E6EDE3]">
+                          {item.name}
+                        </div>
+                        <div className="mt-0.5 text-[12px] text-[#6F7872]">
+                          {item.subscribers ? `${item.subscribers} subscribers` : 'Artist'}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
                     {searchResults.map((item) => (
@@ -1693,13 +1738,58 @@ export function App() {
             {activeView.type === 'stats' && (
               <StatsView
                 onPlayTrack={startTrack}
-                onOpenArtist={(artistName) => navigate({ type: 'artist-mix', artistName })}
+                onOpenArtist={(artistName) => navigate({ type: 'artist-profile', artistName })}
                 onPlaylistSaved={(playlistId) => {
                   refreshLibrary();
                   navigate({ type: 'user-playlist', id: playlistId });
                 }}
                 onToast={showToast}
               />
+            )}
+
+            {/* SPOTIFY-STYLE ARTIST PROFILE VIEW */}
+            {activeView.type === 'artist-profile' && (
+              <div className="pb-8">
+                {artistProfileLoading ? (
+                  <div className="space-y-4">
+                    <div className="h-64 rounded-2xl bg-[#1A1D1B] animate-pulse" />
+                    <div className="h-12 rounded-lg bg-[#1A1D1B] animate-pulse" />
+                    <div className="h-12 rounded-lg bg-[#1A1D1B] animate-pulse" />
+                  </div>
+                ) : artistProfileData ? (
+                  <ArtistProfileView
+                    profile={artistProfileData}
+                    currentTrack={currentTrack}
+                    isPlaying={isPlaying}
+                    likedIds={likedIds}
+                    isFollowed={favoriteArtistNames.has(artistProfileData.name.toLowerCase())}
+                    onPlayTrack={startTrack}
+                    onShufflePlay={(tracks) => {
+                      if (tracks.length === 0) return;
+                      setShuffle(true);
+                      const pick = tracks[Math.floor(Math.random() * tracks.length)];
+                      startTrack(pick, tracks, { shuffleOverride: true });
+                    }}
+                    onTogglePlay={handleTogglePlay}
+                    onToggleLike={handleToggleLike}
+                    onOpenContextMenu={openContextMenu}
+                    onToggleFollow={() =>
+                      handleToggleFollowArtist(artistProfileData.name, artistProfileData.avatar)
+                    }
+                    onOpenRadio={() =>
+                      navigate({ type: 'artist-mix', artistName: artistProfileData.name })
+                    }
+                    onOpenAlbum={(browseId) => navigate({ type: 'ytm-album', browseId })}
+                    onOpenArtist={(browseId, name) =>
+                      navigate({ type: 'artist-profile', browseId, artistName: name })
+                    }
+                  />
+                ) : (
+                  <p className="py-20 text-center text-[14px] text-[#6F7872]">
+                    Couldn&apos;t load artist profile. Try again.
+                  </p>
+                )}
+              </div>
             )}
 
             {/* PLAYLIST / ALBUM / ARTIST MIX DETAIL VIEW */}
@@ -1899,7 +1989,7 @@ export function App() {
           setPendingPlaylistTrack(track);
           setCreateModalOpen(true);
         }}
-        onGoToArtistRadio={(artistName) => navigate({ type: 'artist-mix', artistName })}
+        onGoToArtistRadio={(artistName) => navigate({ type: 'artist-profile', artistName })}
         onCopyLink={(t) => {
           navigator.clipboard?.writeText(`https://music.youtube.com/watch?v=${t.video_id}`);
           showToast('Track link copied');

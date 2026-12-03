@@ -4,6 +4,7 @@ import type {
   AdminOverview,
   AdminUserDetail,
   AdminUserSummary,
+  ArtistProfile,
   DiscoverShelf,
   FavoriteArtist,
   MoodItem,
@@ -93,7 +94,7 @@ export const api = {
       `/api/moods/${encodeURIComponent(params)}`
     ),
 
-  search: (q: string, filter: 'songs' | 'albums' | 'playlists' = 'songs') =>
+  search: (q: string, filter: 'songs' | 'artists' | 'albums' | 'playlists' = 'songs') =>
     request<{ filter: string; items: any[] }>(
       `/api/search?q=${encodeURIComponent(q)}&filter=${filter}&limit=25`
     ),
@@ -192,6 +193,12 @@ export const api = {
     }),
   artistMix: (artistName: string) =>
     request<PlaylistDetail>(`/api/artist-mix/${encodeURIComponent(artistName)}`),
+  artistProfile: (params: { browseId?: string; name?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.browseId) qs.set('browse_id', params.browseId);
+    if (params.name) qs.set('name', params.name);
+    return request<ArtistProfile>(`/api/artist?${qs}`);
+  },
 };
 
 export function getAdminToken(): string | null {

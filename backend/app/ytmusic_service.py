@@ -27,6 +27,8 @@ _RADIO_TTL_SECONDS = 900  # 15 minutes
 
 _ARTIST_MIX_CACHE: dict[str, dict[str, Any]] = {}
 _ARTIST_MIX_TTL_SECONDS = 1800  # 30 minutes
+_ARTIST_PROFILE_CACHE: dict[str, dict[str, Any]] = {}
+_ARTIST_PROFILE_TTL_SECONDS = 1800  # 30 minutes
 
 _DISCOVER_CACHE: dict[str, Any] = {"data": None, "expires_at": 0.0}
 _DISCOVER_TTL_SECONDS = 600  # 10 minutes
@@ -472,6 +474,115 @@ def get_artist_mix(artist_name: str, limit: int = 25) -> dict[str, Any]:
         "tracks": merged,
     }
     _ARTIST_MIX_CACHE[key] = {"data": result, "expires_at": now + _ARTIST_MIX_TTL_SECONDS}
+    return result
+
+
+def get_artist_profile(browse_id: str = "", artist_name: str = "") -> dict[str, Any]:
+    """Fetch a Spotify-style artist profile (banner, stats, top songs, discography, related artists, bio)."""
+    clean_id = browse_id.strip()
+    clean_name = artist_name.strip()
+    cache_key = (clean_id or clean_name).lower()
+    if not cache_key:
+        raise ValueError("Artist browse_id or name is required")
+
+    now = time.time()
+    cached = _ARTIST_PROFILE_CACHE.get(cache_key)
+    if cached and now < cached["expires_at"]:
+        return cached["data"]
+
+    resolved_id = clean_id
+    if not resolved_id:
+        found = _ytm.search(clean_name, filter="artists", limit=3)
+        for item in found:
+            if item.get("browseId"):
+                resolved_id = item["browseId"]
+                break
+    if not resolved_id:
+        raise ValueError(f"Artist not found: {clean_name}")
+
+    data = _ytm.get_artist(resolved_id)
+    thumbs = data.get("thumbnails") or []
+    banner = thumbs[-1].get("url", "") if thumbs else ""
+    avatar = thumbs[0].get("url", "") if thumbs else ""
+
+    songs_section = data.get("songs") or {}
+    top_songs = [t for r in songs_section.get("results", []) if (t := normalize_track(r)) is not None]
+    if len(top_songs) < 8 and songs_section.get("browseId"):
+        try:
+            pl = _ytm.get_playlist(songs_section["browseId"], limit=10)
+            expanded = [t for r in pl.get("tracks", []) if (t := normalize_track(r)) is not None]
+            if expanded:
+                seen_ids = set()
+                merged_songs = []
+                for t in [*top_songs, *expanded]:
+                    if t["video_id"] not in seen_ids:
+                        seen_ids.add(t["video_id"])
+                        merged_songs.append(t)
+                top_songs = merged_songs[:10]
+        except Exception:
+            pass
+
+    albums = []
+    for a in (data.get("albums") or {}).get("results", []):
+        if not a.get("browseId"):
+            continue
+        albums.append(
+            {
+                "browse_id": a["browseId"],
+                "title": a.get("title", "Album"),
+                "year": str(a.get("year") or ""),
+                "thumbnail": _pick_thumbnail(a.get("thumbnails")),
+                "type": "Album",
+            }
+        )
+
+    singles = []
+    for s in (data.get("singles") or {}).get("results", []):
+        if not s.get("browseId"):
+            continue
+        singles.append(
+            {
+                "browse_id": s["browseId"],
+                "title": s.get("title", "Single"),
+                "year": str(s.get("year") or ""),
+                "thumbnail": _pick_thumbnail(s.get("thumbnails")),
+                "type": s.get("type") or "Single",
+            }
+        )
+
+    related_artists = []
+    for rel in (data.get("related") or {}).get("results", []):
+        if not rel.get("browseId"):
+            continue
+        related_artists.append(
+            {
+                "browse_id": rel["browseId"],
+                "name": rel.get("title") or rel.get("artist") or "Artist",
+                "subscribers": rel.get("subscribers") or "",
+                "thumbnail": _pick_thumbnail(rel.get("thumbnails")),
+            }
+        )
+
+    result = {
+        "browse_id": data.get("channelId") or resolved_id,
+        "name": data.get("name") or clean_name or "Artist",
+        "description": data.get("description") or "",
+        "subscribers": data.get("subscribers") or "",
+        "monthly_listeners": data.get("monthlyListeners") or "",
+        "views": data.get("views") or "",
+        "banner": banner,
+        "avatar": avatar or banner,
+        "top_songs": top_songs,
+        "albums": albums,
+        "singles": singles,
+        "related_artists": related_artists,
+    }
+    _ARTIST_PROFILE_CACHE[cache_key] = {"data": result, "expires_at": now + _ARTIST_PROFILE_TTL_SECONDS}
+    if result["browse_id"]:
+        _ARTIST_PROFILE_CACHE[result["browse_id"].lower()] = {
+            "data": result,
+            "expires_at": now + _ARTIST_PROFILE_TTL_SECONDS,
+        }
     return result
 
 

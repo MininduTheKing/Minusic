@@ -79,7 +79,38 @@ export type ActiveView =
   | { type: 'ytm-playlist'; browseId: string }
   | { type: 'ytm-album'; browseId: string }
   | { type: 'artist-mix'; artistName: string }
+  | { type: 'artist-profile'; browseId?: string; artistName?: string }
   | { type: 'stats' };
+
+export interface ArtistRelease {
+  browse_id: string;
+  title: string;
+  year: string;
+  thumbnail: string;
+  type: string;
+}
+
+export interface RelatedArtist {
+  browse_id: string;
+  name: string;
+  subscribers: string;
+  thumbnail: string;
+}
+
+export interface ArtistProfile {
+  browse_id: string;
+  name: string;
+  description: string;
+  subscribers: string;
+  monthly_listeners: string;
+  views: string;
+  banner: string;
+  avatar: string;
+  top_songs: Track[];
+  albums: ArtistRelease[];
+  singles: ArtistRelease[];
+  related_artists: RelatedArtist[];
+}
 
 export type StatsPeriod = '7d' | '30d' | 'year' | 'all';
 

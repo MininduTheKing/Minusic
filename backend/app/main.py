@@ -567,6 +567,21 @@ def remove_artist(artist_name: str, user_id: str = Depends(get_current_user_id))
     return {"removed": db.remove_favorite_artist(artist_name, user_id=user_id)}
 
 
+@app.get("/api/artist")
+def artist_profile(
+    browse_id: str = Query(default=""),
+    name: str = Query(default=""),
+) -> dict[str, Any]:
+    if not browse_id.strip() and not name.strip():
+        raise HTTPException(status_code=400, detail="Provide browse_id or name")
+    try:
+        return ytmusic_service.get_artist_profile(browse_id=browse_id, artist_name=name)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Couldn't load artist profile: {exc}") from exc
+
+
 @app.get("/api/artist-mix/{artist_name}")
 def artist_mix(artist_name: str) -> dict[str, Any]:
     try:
