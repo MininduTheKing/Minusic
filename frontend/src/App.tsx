@@ -154,6 +154,7 @@ export function App() {
     }
   }, []);
   const pendingResumeTimeRef = useRef<number>(savedSession?.currentTime || 0);
+  const restoredUserIdRef = useRef<string | null>(null);
   const unshuffledQueueRef = useRef<Track[] | null>(null);
   const activePlayRef = useRef<{
     videoId: string;
@@ -306,12 +307,19 @@ export function App() {
     };
   }, []);
 
-  // Load library & per-user restored session when user signs in
+  // Load library & per-user restored session only when user ID changes (not on profile edits)
+  const currentUserId = currentUser?.id ?? null;
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUserId) {
+      restoredUserIdRef.current = null;
+      return;
+    }
+    if (restoredUserIdRef.current === currentUserId) return;
+    restoredUserIdRef.current = currentUserId;
+
     refreshLibrary();
     try {
-      const raw = localStorage.getItem(`minusic_session_${currentUser.id}`);
+      const raw = localStorage.getItem(`minusic_session_${currentUserId}`);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed?.track) {
@@ -322,13 +330,13 @@ export function App() {
           pendingResumeTimeRef.current = parsed.currentTime || 0;
           setCurrentTime(parsed.currentTime || 0);
           setDuration(parsed.duration || 0);
-          if (audioRef.current) {
+          if (audioRef.current && !audioRef.current.src) {
             audioRef.current.src = api.streamUrl(parsed.track.video_id);
           }
         }
       }
     } catch {}
-  }, [currentUser, refreshLibrary]);
+  }, [currentUserId, refreshLibrary]);
 
   useEffect(() => {
     api
