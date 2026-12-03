@@ -544,7 +544,13 @@ def get_listening_stats(
     period: str = Query(default="all", pattern="^(all|7d|30d|year)$"),
     user_id: str = Depends(get_current_user_id),
 ) -> dict[str, Any]:
-    return db.get_user_listening_stats(user_id=user_id, period=period)
+    stats = db.get_user_listening_stats(user_id=user_id, period=period)
+    if stats.get("top_artists"):
+        top = stats["top_artists"][0]
+        artist_photo = ytmusic_service.get_artist_thumbnail(top["artist"])
+        if artist_photo:
+            top["thumbnail"] = artist_photo
+    return stats
 
 
 # --- Favorite Artists & Artist Mixes ---

@@ -228,6 +228,13 @@ def test_user_listening_stats():
             "album": "In Rainbows",
             "duration": "4:00",
         }
+        t3 = {
+            "video_id": "s3",
+            "title": "Something Just Like This",
+            "artist": "The Chainsmokers, Coldplay",
+            "album": "Memories",
+            "duration": "4:00",
+        }
         h1 = client.post("/api/library/history", json=t1, headers=headers).json()
         assert h1["id"] > 0
         # User played only 2 minutes (120s) of a 6-minute song
@@ -260,18 +267,28 @@ def test_user_listening_stats():
             == 200
         )
 
+        h4 = client.post("/api/library/history", json=t3, headers=headers).json()
+        client.patch(
+            f"/api/library/history/{h4['id']}",
+            json={"played_seconds": 180},
+            headers=headers,
+        )
+
         stats_res = client.get("/api/library/stats", params={"period": "all"}, headers=headers)
         assert stats_res.status_code == 200
         data = stats_res.json()
-        assert data["summary"]["total_plays"] == 3
-        assert data["summary"]["unique_tracks"] == 2
-        assert data["summary"]["unique_artists"] == 2
-        # 120s + 60s + 180s = 360s = 6 minutes (NOT 6+6+4 = 16 minutes)
-        assert data["summary"]["total_minutes"] == 6
+        assert data["summary"]["total_plays"] == 4
+        assert data["summary"]["unique_tracks"] == 3
+        assert data["summary"]["unique_artists"] == 4
+        # 120s + 60s + 180s + 180s = 540s = 9 minutes
+        assert data["summary"]["total_minutes"] == 9
         assert data["summary"]["longest_streak_days"] >= 1
         assert data["top_tracks"][0]["video_id"] == "s1"
         assert data["top_tracks"][0]["plays"] == 2
         assert data["top_artists"][0]["artist"] == "Thom Yorke"
+        artist_names = {a["artist"]: a["plays"] for a in data["top_artists"]}
+        assert artist_names["The Chainsmokers"] == 1
+        assert artist_names["Coldplay"] == 1
         assert data["top_albums"][0]["album"] == "ANIMA"
         assert len(data["eras"]) >= 1
 

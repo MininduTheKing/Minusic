@@ -1211,13 +1211,17 @@ def get_user_listening_stats(user_id: str = "default", period: str = "all") -> d
                 (user_id,),
             ).fetchall()
 
-        all_artists_before = set()
+        all_artists_before: set[str] = set()
         if period != "all":
             prev_rows = conn.execute(
                 "SELECT DISTINCT LOWER(artist) AS a FROM play_history WHERE user_id = ? AND played_at < ?",
                 (user_id, cutoff),
             ).fetchall()
-            all_artists_before = {r["a"] for r in prev_rows if r["a"]}
+            for r in prev_rows:
+                for part in (r["a"] or "").split(","):
+                    p = part.strip()
+                    if p and p != "unknown artist":
+                        all_artists_before.add(p)
 
         likes_count = conn.execute(
             "SELECT COUNT(*) AS c FROM liked_songs WHERE user_id = ?", (user_id,)
@@ -1267,24 +1271,35 @@ def get_user_listening_stats(user_id: str = "default", period: str = "all") -> d
         if thumb and not track_map[vid]["thumbnail"]:
             track_map[vid]["thumbnail"] = thumb
 
-        # Artist aggregation
-        primary_artist = artist.split(",")[0].strip() or artist
+        # Artist aggregation (credit every comma-separated artist on the track)
+        track_artists: list[str] = []
+        seen_track_artists: set[str] = set()
+        for part in artist.split(","):
+            name = part.strip()
+            if name and name != "Unknown Artist" and name.lower() not in seen_track_artists:
+                seen_track_artists.add(name.lower())
+                track_artists.append(name)
+        if not track_artists and artist and artist != "Unknown Artist":
+            track_artists = [artist]
+        primary_artist = track_artists[0] if track_artists else artist
         akey = primary_artist.lower()
-        if primary_artist and primary_artist != "Unknown Artist":
-            period_artists.add(akey)
-            if akey not in artist_map:
-                artist_map[akey] = {
-                    "artist": primary_artist,
+
+        for a_name in track_artists:
+            a_key = a_name.lower()
+            period_artists.add(a_key)
+            if a_key not in artist_map:
+                artist_map[a_key] = {
+                    "artist": a_name,
                     "thumbnail": thumb,
                     "plays": 0,
                     "seconds": 0,
                     "tracks": {},
                 }
-            artist_map[akey]["plays"] += 1
-            artist_map[akey]["seconds"] += sec
-            artist_map[akey]["tracks"][title] = artist_map[akey]["tracks"].get(title, 0) + 1
-            if thumb and not artist_map[akey]["thumbnail"]:
-                artist_map[akey]["thumbnail"] = thumb
+            artist_map[a_key]["plays"] += 1
+            artist_map[a_key]["seconds"] += sec
+            artist_map[a_key]["tracks"][title] = artist_map[a_key]["tracks"].get(title, 0) + 1
+            if thumb and not artist_map[a_key]["thumbnail"]:
+                artist_map[a_key]["thumbnail"] = thumb
 
         # Album aggregation
         if album:
@@ -1311,9 +1326,9 @@ def get_user_listening_stats(user_id: str = "default", period: str = "all") -> d
                 month_map[month] = {"month": month, "plays": 0, "seconds": 0, "artists": {}}
             month_map[month]["plays"] += 1
             month_map[month]["seconds"] += sec
-            if primary_artist and primary_artist != "Unknown Artist":
-                month_map[month]["artists"][primary_artist] = (
-                    month_map[month]["artists"].get(primary_artist, 0) + 1
+            for a_name in track_artists:
+                month_map[month]["artists"][a_name] = (
+                    month_map[month]["artists"].get(a_name, 0) + 1
                 )
 
         if len(played_at) >= 13:

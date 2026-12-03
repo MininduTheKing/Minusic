@@ -29,6 +29,8 @@ _ARTIST_MIX_CACHE: dict[str, dict[str, Any]] = {}
 _ARTIST_MIX_TTL_SECONDS = 1800  # 30 minutes
 _ARTIST_PROFILE_CACHE: dict[str, dict[str, Any]] = {}
 _ARTIST_PROFILE_TTL_SECONDS = 1800  # 30 minutes
+_ARTIST_THUMB_CACHE: dict[str, dict[str, Any]] = {}
+_ARTIST_THUMB_TTL_SECONDS = 86400  # 24 hours
 
 _DISCOVER_CACHE: dict[str, Any] = {"data": None, "expires_at": 0.0}
 _DISCOVER_TTL_SECONDS = 600  # 10 minutes
@@ -703,3 +705,26 @@ def resolve_audio_stream(video_id: str, blocking: bool = True) -> dict[str, Any]
         return entry
     finally:
         _STREAM_LOCK.release()
+
+
+def get_artist_thumbnail(artist_name: str) -> str:
+    """Return a cached real artist photo URL from YouTube Music."""
+    key = artist_name.strip().lower()
+    if not key:
+        return ""
+    now = time.time()
+    cached_profile = _ARTIST_PROFILE_CACHE.get(key)
+    if cached_profile and now < cached_profile["expires_at"]:
+        return cached_profile["data"].get("avatar", "") or ""
+    cached = _ARTIST_THUMB_CACHE.get(key)
+    if cached and now < cached["expires_at"]:
+        return cached["url"]
+    url = ""
+    try:
+        found = _ytm.search(artist_name.strip(), filter="artists", limit=1)
+        if found:
+            url = _pick_thumbnail(found[0].get("thumbnails"))
+    except Exception:
+        url = ""
+    _ARTIST_THUMB_CACHE[key] = {"url": url, "expires_at": now + _ARTIST_THUMB_TTL_SECONDS}
+    return url
