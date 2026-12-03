@@ -1,4 +1,9 @@
 import type {
+  AdminActivityEvent,
+  AdminAnalytics,
+  AdminOverview,
+  AdminUserDetail,
+  AdminUserSummary,
   DiscoverShelf,
   FavoriteArtist,
   MoodItem,
@@ -10,6 +15,7 @@ import type {
 } from './types';
 
 const TOKEN_KEY = 'minusic_auth_token';
+const ADMIN_TOKEN_KEY = 'minusic_admin_token';
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 export function getAuthToken(): string | null {
@@ -177,4 +183,77 @@ export const api = {
     }),
   artistMix: (artistName: string) =>
     request<PlaylistDetail>(`/api/artist-mix/${encodeURIComponent(artistName)}`),
+};
+
+export function getAdminToken(): string | null {
+  try {
+    return localStorage.getItem(ADMIN_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAdminToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(ADMIN_TOKEN_KEY, token);
+    else localStorage.removeItem(ADMIN_TOKEN_KEY);
+  } catch {}
+}
+
+async function adminRequest<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getAdminToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options?.headers as Record<string, string> | undefined),
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  const res = await fetch(`${API_BASE}${url}`, {
+    ...options,
+    headers,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    let detail = text || `Request failed (${res.status})`;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed?.detail) detail = parsed.detail;
+    } catch {}
+    throw new Error(detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const adminApi = {
+  login: (username: string, password: string) =>
+    adminRequest<{ token: string; admin: { username: string } }>('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  me: () => adminRequest<{ admin: { username: string } }>('/api/admin/me'),
+  overview: () => adminRequest<AdminOverview>('/api/admin/overview'),
+  users: (q = '', sort = 'recent') =>
+    adminRequest<{ users: AdminUserSummary[]; total: number }>(
+      `/api/admin/users?q=${encodeURIComponent(q)}&sort=${encodeURIComponent(sort)}`
+    ),
+  userDetail: (userId: string) =>
+    adminRequest<AdminUserDetail>(`/api/admin/users/${encodeURIComponent(userId)}`),
+  resetUserPassword: (userId: string, new_password: string) =>
+    adminRequest<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ new_password }),
+    }),
+  deleteUser: (userId: string) =>
+    adminRequest<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    }),
+  activity: (limit = 80, userId?: string, q = '') => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (userId) params.set('user_id', userId);
+    if (q) params.set('q', q);
+    return adminRequest<{ events: AdminActivityEvent[] }>(`/api/admin/activity?${params}`);
+  },
+  analytics: (limit = 12) =>
+    adminRequest<AdminAnalytics>(`/api/admin/analytics?limit=${limit}`),
 };

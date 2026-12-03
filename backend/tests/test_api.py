@@ -122,3 +122,84 @@ def test_live_search_and_stream_resolution():
         assert stream_res.status_code in (200, 206)
         assert stream_res.headers.get("content-type", "").startswith("audio/")
         assert len(stream_res.content) > 0
+
+
+def test_admin_dashboard_endpoints(monkeypatch):
+    with TestClient(app) as client:
+        # Unconfigured admin returns 503
+        monkeypatch.delenv("MINUSIC_ADMIN_PASSWORD", raising=False)
+        res = client.post("/api/admin/login", json={"username": "admin", "password": "pw"})
+        assert res.status_code == 503
+
+        # Configure admin credentials
+        monkeypatch.setenv("MINUSIC_ADMIN_USERNAME", "boss")
+        monkeypatch.setenv("MINUSIC_ADMIN_PASSWORD", "supersecret99")
+
+        # Register a regular user & record activity
+        reg = client.post(
+            "/api/auth/register",
+            json={"username": "listener1", "display_name": "Listener One", "password": "userpass1"},
+        )
+        assert reg.status_code == 200
+        user_token = reg.json()["token"]
+        user_id = reg.json()["user"]["id"]
+        user_headers = {"Authorization": f"Bearer {user_token}"}
+
+        track = {"video_id": "vid1", "title": "Night Walk", "artist": "LoFi", "duration": "2:10"}
+        assert client.post("/api/library/history", json=track, headers=user_headers).status_code == 200
+        assert client.post("/api/library/likes", json=track, headers=user_headers).status_code == 200
+        assert client.post("/api/library/playlists", json={"name": "Late Night"}, headers=user_headers).status_code == 200
+
+        # Regular user token cannot access admin endpoints
+        assert client.get("/api/admin/overview", headers=user_headers).status_code == 401
+
+        # Wrong admin password rejected
+        bad = client.post("/api/admin/login", json={"username": "boss", "password": "wrong"})
+        assert bad.status_code == 401
+
+        # Valid admin login
+        login = client.post("/api/admin/login", json={"username": "boss", "password": "supersecret99"})
+        assert login.status_code == 200
+        admin_token = login.json()["token"]
+        admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+        assert client.get("/api/admin/me", headers=admin_headers).json()["admin"]["username"] == "boss"
+
+        overview = client.get("/api/admin/overview", headers=admin_headers).json()
+        assert overview["users"]["total"] == 1
+        assert overview["streams"]["total"] == 1
+        assert overview["library"]["playlists"] == 1
+        assert overview["library"]["likes"] == 1
+        assert len(overview["daily_activity"]) == 14
+
+        users_res = client.get("/api/admin/users", headers=admin_headers).json()
+        assert users_res["total"] == 1
+        assert users_res["users"][0]["username"] == "listener1"
+        assert users_res["users"][0]["plays_count"] == 1
+
+        detail = client.get(f"/api/admin/users/{user_id}", headers=admin_headers).json()
+        assert detail["user"]["username"] == "listener1"
+        assert len(detail["recent_plays"]) == 1
+        assert len(detail["playlists"]) == 1
+
+        activity = client.get("/api/admin/activity", headers=admin_headers).json()
+        assert len(activity["events"]) >= 3
+
+        analytics = client.get("/api/admin/analytics", headers=admin_headers).json()
+        assert analytics["top_tracks"][0]["video_id"] == "vid1"
+
+        # Reset user password as admin and verify login with new password
+        rp = client.post(
+            f"/api/admin/users/{user_id}/reset-password",
+            json={"new_password": "newuserpass2"},
+            headers=admin_headers,
+        )
+        assert rp.status_code == 200
+        assert (
+            client.post("/api/auth/login", json={"username": "listener1", "password": "newuserpass2"}).status_code
+            == 200
+        )
+
+        # Delete user as admin
+        assert client.delete(f"/api/admin/users/{user_id}", headers=admin_headers).status_code == 200
+        assert client.get("/api/admin/users", headers=admin_headers).json()["total"] == 0

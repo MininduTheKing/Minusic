@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import sqlite3
@@ -711,3 +711,432 @@ def get_top_artists(limit: int = 8, user_id: str = "default") -> list[dict[str, 
                     if len(result) >= limit:
                         break
         return result[:limit]
+
+
+# --- Admin Analytics & User Management ---
+
+
+def _iso_days_ago(days: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+
+def admin_overview() -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    cutoff_24h = (now - timedelta(hours=24)).isoformat()
+    cutoff_7d = (now - timedelta(days=7)).isoformat()
+    cutoff_30d = (now - timedelta(days=30)).isoformat()
+    cutoff_14d = (now - timedelta(days=13)).strftime("%Y-%m-%d")
+
+    with get_conn() as conn:
+        user_rows = conn.execute(
+            "SELECT id, google_sub, created_at FROM users"
+        ).fetchall()
+        total_users = len(user_rows)
+        google_users = sum(1 for u in user_rows if (u["google_sub"] or "").strip())
+        password_users = total_users - google_users
+        new_users_7d = sum(1 for u in user_rows if (u["created_at"] or "") >= cutoff_7d)
+        new_users_30d = sum(1 for u in user_rows if (u["created_at"] or "") >= cutoff_30d)
+
+        total_plays = conn.execute("SELECT COUNT(*) AS c FROM play_history").fetchone()["c"]
+        plays_24h = conn.execute(
+            "SELECT COUNT(*) AS c FROM play_history WHERE played_at >= ?", (cutoff_24h,)
+        ).fetchone()["c"]
+        plays_7d = conn.execute(
+            "SELECT COUNT(*) AS c FROM play_history WHERE played_at >= ?", (cutoff_7d,)
+        ).fetchone()["c"]
+
+        dau = conn.execute(
+            "SELECT COUNT(DISTINCT user_id) AS c FROM play_history WHERE played_at >= ?", (cutoff_24h,)
+        ).fetchone()["c"]
+        wau = conn.execute(
+            "SELECT COUNT(DISTINCT user_id) AS c FROM play_history WHERE played_at >= ?", (cutoff_7d,)
+        ).fetchone()["c"]
+        mau = conn.execute(
+            "SELECT COUNT(DISTINCT user_id) AS c FROM play_history WHERE played_at >= ?", (cutoff_30d,)
+        ).fetchone()["c"]
+
+        total_playlists = conn.execute("SELECT COUNT(*) AS c FROM playlists").fetchone()["c"]
+        total_playlist_tracks = conn.execute("SELECT COUNT(*) AS c FROM playlist_tracks").fetchone()["c"]
+        total_likes = conn.execute("SELECT COUNT(*) AS c FROM liked_songs").fetchone()["c"]
+        total_favorite_artists = conn.execute("SELECT COUNT(*) AS c FROM favorite_artists").fetchone()["c"]
+
+        daily_plays_rows = conn.execute(
+            """
+            SELECT SUBSTR(played_at, 1, 10) AS day,
+                   COUNT(*) AS plays,
+                   COUNT(DISTINCT user_id) AS active_users
+            FROM play_history
+            WHERE SUBSTR(played_at, 1, 10) >= ?
+            GROUP BY day
+            """,
+            (cutoff_14d,),
+        ).fetchall()
+        daily_plays_map = {r["day"]: {"plays": r["plays"], "active_users": r["active_users"]} for r in daily_plays_rows}
+
+        daily_signups_map: dict[str, int] = {}
+        for u in user_rows:
+            day = (u["created_at"] or "")[:10]
+            if day >= cutoff_14d:
+                daily_signups_map[day] = daily_signups_map.get(day, 0) + 1
+
+        daily_activity: list[dict[str, Any]] = []
+        for i in range(13, -1, -1):
+            day = (now - timedelta(days=i)).strftime("%Y-%m-%d")
+            entry = daily_plays_map.get(day, {"plays": 0, "active_users": 0})
+            daily_activity.append(
+                {
+                    "date": day,
+                    "plays": entry["plays"],
+                    "active_users": entry["active_users"],
+                    "signups": daily_signups_map.get(day, 0),
+                }
+            )
+
+    return {
+        "users": {
+            "total": total_users,
+            "google": google_users,
+            "password": password_users,
+            "new_7d": new_users_7d,
+            "new_30d": new_users_30d,
+            "dau": dau,
+            "wau": wau,
+            "mau": mau,
+        },
+        "streams": {
+            "total": total_plays,
+            "last_24h": plays_24h,
+            "last_7d": plays_7d,
+        },
+        "library": {
+            "playlists": total_playlists,
+            "playlist_tracks": total_playlist_tracks,
+            "likes": total_likes,
+            "favorite_artists": total_favorite_artists,
+        },
+        "storage_mode": "turso" if _turso_config() else "sqlite",
+        "daily_activity": daily_activity,
+    }
+
+
+def admin_list_users(search: str = "", sort: str = "recent") -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        users = conn.execute(
+            """
+            SELECT id, username, display_name, email, google_sub, avatar_color, avatar_url, created_at
+            FROM users
+            ORDER BY created_at DESC
+            """
+        ).fetchall()
+
+        plays_rows = conn.execute(
+            "SELECT user_id, COUNT(*) AS c, MAX(played_at) AS last_at FROM play_history GROUP BY user_id"
+        ).fetchall()
+        likes_rows = conn.execute(
+            "SELECT user_id, COUNT(*) AS c FROM liked_songs GROUP BY user_id"
+        ).fetchall()
+        pl_rows = conn.execute(
+            "SELECT user_id, COUNT(*) AS c FROM playlists GROUP BY user_id"
+        ).fetchall()
+        art_rows = conn.execute(
+            "SELECT user_id, COUNT(*) AS c FROM favorite_artists GROUP BY user_id"
+        ).fetchall()
+
+    plays_map = {r["user_id"]: (r["c"], r["last_at"]) for r in plays_rows}
+    likes_map = {r["user_id"]: r["c"] for r in likes_rows}
+    pl_map = {r["user_id"]: r["c"] for r in pl_rows}
+    art_map = {r["user_id"]: r["c"] for r in art_rows}
+
+    q = search.strip().lower()
+    items: list[dict[str, Any]] = []
+    for u in users:
+        uid = u["id"]
+        if q:
+            hay = f"{u['username']} {u['display_name']} {u['email'] or ''}".lower()
+            if q not in hay:
+                continue
+        plays_count, last_active = plays_map.get(uid, (0, None))
+        items.append(
+            {
+                "id": uid,
+                "username": u["username"],
+                "display_name": u["display_name"],
+                "email": u["email"] or "",
+                "auth_method": "google" if (u["google_sub"] or "").strip() else "password",
+                "avatar_color": u["avatar_color"],
+                "avatar_url": u["avatar_url"] or "",
+                "created_at": u["created_at"],
+                "last_active_at": last_active or u["created_at"],
+                "plays_count": plays_count,
+                "likes_count": likes_map.get(uid, 0),
+                "playlists_count": pl_map.get(uid, 0),
+                "favorite_artists_count": art_map.get(uid, 0),
+            }
+        )
+
+    if sort == "plays":
+        items.sort(key=lambda x: x["plays_count"], reverse=True)
+    elif sort == "active":
+        items.sort(key=lambda x: x["last_active_at"] or "", reverse=True)
+    elif sort == "name":
+        items.sort(key=lambda x: (x["display_name"] or x["username"]).lower())
+    else:
+        items.sort(key=lambda x: x["created_at"] or "", reverse=True)
+
+    return items
+
+
+def admin_get_user_detail(user_id: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        u = conn.execute(
+            """
+            SELECT id, username, display_name, email, google_sub, avatar_color, avatar_url, created_at
+            FROM users WHERE id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+        if not u:
+            return None
+
+        plays_count_row = conn.execute(
+            "SELECT COUNT(*) AS c, MAX(played_at) AS last_at FROM play_history WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        likes_count = conn.execute(
+            "SELECT COUNT(*) AS c FROM liked_songs WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()["c"]
+        recent_plays = conn.execute(
+            """
+            SELECT video_id, title, artist, album, duration, thumbnail, played_at
+            FROM play_history
+            WHERE user_id = ?
+            ORDER BY played_at DESC
+            LIMIT 30
+            """,
+            (user_id,),
+        ).fetchall()
+        playlists = conn.execute(
+            """
+            SELECT p.id, p.name, p.description, p.created_at, COUNT(pt.video_id) AS track_count
+            FROM playlists p
+            LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+            WHERE p.user_id = ?
+            GROUP BY p.id
+            ORDER BY p.created_at DESC
+            """,
+            (user_id,),
+        ).fetchall()
+        fav_artists = conn.execute(
+            "SELECT name, thumbnail, added_at FROM favorite_artists WHERE user_id = ? ORDER BY added_at DESC",
+            (user_id,),
+        ).fetchall()
+
+    return {
+        "user": {
+            "id": u["id"],
+            "username": u["username"],
+            "display_name": u["display_name"],
+            "email": u["email"] or "",
+            "auth_method": "google" if (u["google_sub"] or "").strip() else "password",
+            "avatar_color": u["avatar_color"],
+            "avatar_url": u["avatar_url"] or "",
+            "created_at": u["created_at"],
+            "last_active_at": plays_count_row["last_at"] or u["created_at"],
+            "plays_count": plays_count_row["c"],
+            "likes_count": likes_count,
+            "playlists_count": len(playlists),
+            "favorite_artists_count": len(fav_artists),
+        },
+        "recent_plays": [dict(r) for r in recent_plays],
+        "playlists": [dict(p) for p in playlists],
+        "favorite_artists": [dict(a) for a in fav_artists],
+    }
+
+
+def admin_delete_user(user_id: str) -> bool:
+    with get_conn() as conn:
+        exists = conn.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not exists:
+            return False
+        pl_rows = conn.execute("SELECT id FROM playlists WHERE user_id = ?", (user_id,)).fetchall()
+        for pl in pl_rows:
+            conn.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?", (pl["id"],))
+        conn.execute("DELETE FROM playlists WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM liked_songs WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM play_history WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM favorite_artists WHERE user_id = ?", (user_id,))
+        cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        return cur.rowcount > 0
+
+
+def admin_recent_activity(limit: int = 80, user_id: str | None = None, search: str = "") -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    with get_conn() as conn:
+        if user_id:
+            plays = conn.execute(
+                """
+                SELECT ph.id, ph.user_id, ph.video_id, ph.title, ph.artist, ph.thumbnail, ph.played_at,
+                       u.username, u.display_name, u.avatar_color
+                FROM play_history ph
+                LEFT JOIN users u ON u.id = ph.user_id
+                WHERE ph.user_id = ?
+                ORDER BY ph.played_at DESC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
+            pls = conn.execute(
+                """
+                SELECT p.id, p.user_id, p.name, p.created_at,
+                       u.username, u.display_name, u.avatar_color
+                FROM playlists p
+                LEFT JOIN users u ON u.id = p.user_id
+                WHERE p.user_id = ?
+                ORDER BY p.created_at DESC
+                LIMIT 20
+                """,
+                (user_id,),
+            ).fetchall()
+            signups = conn.execute(
+                "SELECT id, username, display_name, avatar_color, google_sub, created_at FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchall()
+        else:
+            plays = conn.execute(
+                """
+                SELECT ph.id, ph.user_id, ph.video_id, ph.title, ph.artist, ph.thumbnail, ph.played_at,
+                       u.username, u.display_name, u.avatar_color
+                FROM play_history ph
+                LEFT JOIN users u ON u.id = ph.user_id
+                ORDER BY ph.played_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            pls = conn.execute(
+                """
+                SELECT p.id, p.user_id, p.name, p.created_at,
+                       u.username, u.display_name, u.avatar_color
+                FROM playlists p
+                LEFT JOIN users u ON u.id = p.user_id
+                ORDER BY p.created_at DESC
+                LIMIT 30
+                """
+            ).fetchall()
+            signups = conn.execute(
+                """
+                SELECT id, username, display_name, avatar_color, google_sub, created_at
+                FROM users
+                ORDER BY created_at DESC
+                LIMIT 30
+                """
+            ).fetchall()
+
+    for r in plays:
+        events.append(
+            {
+                "id": f"play-{r['id']}",
+                "type": "play",
+                "timestamp": r["played_at"],
+                "user_id": r["user_id"],
+                "username": r["username"] or r["user_id"],
+                "display_name": r["display_name"] or r["username"] or r["user_id"],
+                "avatar_color": r["avatar_color"] or "#8FB59E",
+                "title": r["title"],
+                "subtitle": r["artist"],
+                "thumbnail": r["thumbnail"] or "",
+                "video_id": r["video_id"],
+            }
+        )
+    for p in pls:
+        events.append(
+            {
+                "id": f"playlist-{p['id']}",
+                "type": "playlist_created",
+                "timestamp": p["created_at"],
+                "user_id": p["user_id"],
+                "username": p["username"] or p["user_id"],
+                "display_name": p["display_name"] or p["username"] or p["user_id"],
+                "avatar_color": p["avatar_color"] or "#8FB59E",
+                "title": p["name"],
+                "subtitle": "Created playlist",
+                "thumbnail": "",
+            }
+        )
+    for u in signups:
+        events.append(
+            {
+                "id": f"signup-{u['id']}",
+                "type": "signup",
+                "timestamp": u["created_at"],
+                "user_id": u["id"],
+                "username": u["username"],
+                "display_name": u["display_name"],
+                "avatar_color": u["avatar_color"] or "#8FB59E",
+                "title": f"Joined via {'Google' if (u['google_sub'] or '').strip() else 'Password'}",
+                "subtitle": f"@{u['username']}",
+                "thumbnail": "",
+            }
+        )
+
+    q = search.strip().lower()
+    if q:
+        events = [
+            e
+            for e in events
+            if q in f"{e['username']} {e['display_name']} {e['title']} {e['subtitle']} {e['type']}".lower()
+        ]
+
+    events.sort(key=lambda e: e["timestamp"] or "", reverse=True)
+    return events[:limit]
+
+
+def admin_top_content(limit: int = 12) -> dict[str, Any]:
+    with get_conn() as conn:
+        top_tracks = conn.execute(
+            """
+            SELECT video_id, MAX(title) AS title, MAX(artist) AS artist, MAX(thumbnail) AS thumbnail,
+                   COUNT(*) AS plays, COUNT(DISTINCT user_id) AS unique_listeners,
+                   MAX(played_at) AS last_played_at
+            FROM play_history
+            GROUP BY video_id
+            ORDER BY plays DESC, last_played_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+        top_artists = conn.execute(
+            """
+            SELECT MAX(artist) AS artist, MAX(thumbnail) AS thumbnail,
+                   COUNT(*) AS plays, COUNT(DISTINCT user_id) AS unique_listeners
+            FROM play_history
+            WHERE artist != '' AND artist != 'Unknown Artist'
+            GROUP BY LOWER(artist)
+            ORDER BY plays DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+        top_playlists = conn.execute(
+            """
+            SELECT p.id, p.name, p.user_id, p.created_at,
+                   u.username AS owner_username, u.display_name AS owner_display_name,
+                   COUNT(pt.video_id) AS track_count
+            FROM playlists p
+            LEFT JOIN users u ON u.id = p.user_id
+            LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+            GROUP BY p.id
+            ORDER BY track_count DESC, p.created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+    return {
+        "top_tracks": [dict(r) for r in top_tracks],
+        "top_artists": [dict(r) for r in top_artists],
+        "top_playlists": [dict(r) for r in top_playlists],
+    }

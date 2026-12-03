@@ -15,7 +15,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import auth, db, ytmusic_service
 
@@ -118,6 +118,24 @@ def get_current_user_id(authorization: str | None = Header(default=None)) -> str
     if db.count_users() == 0:
         return "default"
     raise HTTPException(status_code=401, detail="Please sign in to access your library.")
+
+
+def get_current_admin(authorization: str | None = Header(default=None)) -> str:
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        data = auth.verify_admin_token(token)
+        if data and data.get("usr"):
+            return str(data["usr"])
+    raise HTTPException(status_code=401, detail="Admin authentication required.")
+
+
+class AdminLoginPayload(BaseModel):
+    username: str
+    password: str
+
+
+class AdminResetPasswordPayload(BaseModel):
+    new_password: str = Field(..., min_length=6, max_length=128)
 
 
 @app.get("/api/health")
@@ -533,3 +551,93 @@ def artist_mix(artist_name: str) -> dict[str, Any]:
         return ytmusic_service.get_artist_mix(artist_name)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Couldn't load artist mix: {exc}") from exc
+
+
+# --- Admin Dashboard ---
+
+
+@app.post("/api/admin/login")
+def admin_login(payload: AdminLoginPayload) -> dict[str, Any]:
+    ok, err = auth.verify_admin_credentials(payload.username, payload.password)
+    if not ok:
+        status = 503 if "not configured" in err.lower() else 401
+        raise HTTPException(status_code=status, detail=err)
+    username = payload.username.strip() or "admin"
+    return {
+        "token": auth.create_admin_token(username),
+        "admin": {"username": username},
+    }
+
+
+@app.get("/api/admin/me")
+def admin_me(admin_user: str = Depends(get_current_admin)) -> dict[str, Any]:
+    return {"admin": {"username": admin_user}}
+
+
+@app.get("/api/admin/overview")
+def admin_overview(_admin: str = Depends(get_current_admin)) -> dict[str, Any]:
+    data = db.admin_overview()
+    data["runtime"] = {
+        "google_oauth_enabled": bool(_get_google_client_id()),
+        "yt_cookies_configured": bool(os.getenv("MINUSIC_YT_COOKIES_B64", "").strip()),
+        "max_concurrent_extractions": os.getenv("MINUSIC_MAX_CONCURRENT_EXTRACTIONS", "1"),
+    }
+    return data
+
+
+@app.get("/api/admin/users")
+def admin_users(
+    q: str = Query(default=""),
+    sort: str = Query(default="recent"),
+    _admin: str = Depends(get_current_admin),
+) -> dict[str, Any]:
+    users = db.admin_list_users(search=q, sort=sort)
+    return {"users": users, "total": len(users)}
+
+
+@app.get("/api/admin/users/{user_id}")
+def admin_user_detail(user_id: str, _admin: str = Depends(get_current_admin)) -> dict[str, Any]:
+    detail = db.admin_get_user_detail(user_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return detail
+
+
+@app.post("/api/admin/users/{user_id}/reset-password")
+def admin_reset_password(
+    user_id: str,
+    payload: AdminResetPasswordPayload,
+    _admin: str = Depends(get_current_admin),
+) -> dict[str, Any]:
+    user = db.get_user_by_id(user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    db.update_user_password(user_id, auth.hash_password(payload.new_password))
+    return {"ok": True}
+
+
+@app.delete("/api/admin/users/{user_id}")
+def admin_delete_user(user_id: str, _admin: str = Depends(get_current_admin)) -> dict[str, Any]:
+    deleted = db.admin_delete_user(user_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return {"ok": True}
+
+
+@app.get("/api/admin/activity")
+def admin_activity(
+    limit: int = Query(default=80, ge=1, le=200),
+    user_id: str | None = Query(default=None),
+    q: str = Query(default=""),
+    _admin: str = Depends(get_current_admin),
+) -> dict[str, Any]:
+    events = db.admin_recent_activity(limit=limit, user_id=user_id, search=q)
+    return {"events": events}
+
+
+@app.get("/api/admin/analytics")
+def admin_analytics(
+    limit: int = Query(default=12, ge=1, le=50),
+    _admin: str = Depends(get_current_admin),
+) -> dict[str, Any]:
+    return db.admin_top_content(limit=limit)

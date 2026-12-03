@@ -57,6 +57,38 @@ def create_token(user_id: str, username: str) -> str:
     return f"{payload_b64}.{sig_b64}"
 
 
+def create_admin_token(username: str) -> str:
+    payload = {
+        "uid": "admin",
+        "usr": username,
+        "role": "admin",
+        "exp": int(time.time()) + 24 * 3600,
+    }
+    payload_b64 = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8")).decode("ascii").rstrip("=")
+    sig = hmac.new(_SECRET_KEY, payload_b64.encode("ascii"), hashlib.sha256).digest()
+    sig_b64 = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
+    return f"{payload_b64}.{sig_b64}"
+
+
+def verify_admin_credentials(username: str, password: str) -> tuple[bool, str]:
+    expected_user = os.getenv("MINUSIC_ADMIN_USERNAME", "admin").strip() or "admin"
+    expected_pass = os.getenv("MINUSIC_ADMIN_PASSWORD", "")
+    if not expected_pass:
+        return False, "Admin credentials are not configured (set MINUSIC_ADMIN_PASSWORD)."
+    user_ok = hmac.compare_digest(username.strip(), expected_user)
+    pass_ok = hmac.compare_digest(password, expected_pass)
+    if not (user_ok and pass_ok):
+        return False, "Invalid admin username or password."
+    return True, ""
+
+
+def verify_admin_token(token: str) -> dict[str, Any] | None:
+    data = verify_token(token)
+    if not data or data.get("role") != "admin":
+        return None
+    return data
+
+
 def verify_token(token: str) -> dict[str, Any] | None:
     try:
         payload_b64, sig_b64 = token.split(".", 1)

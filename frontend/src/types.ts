@@ -79,3 +79,103 @@ export type ActiveView =
   | { type: 'ytm-playlist'; browseId: string }
   | { type: 'ytm-album'; browseId: string }
   | { type: 'artist-mix'; artistName: string };
+
+export interface AdminOverview {
+  users: {
+    total: number;
+    google: number;
+    password: number;
+    new_7d: number;
+    new_30d: number;
+    dau: number;
+    wau: number;
+    mau: number;
+  };
+  streams: {
+    total: number;
+    last_24h: number;
+    last_7d: number;
+  };
+  library: {
+    playlists: number;
+    playlist_tracks: number;
+    likes: number;
+    favorite_artists: number;
+  };
+  storage_mode: 'turso' | 'sqlite';
+  daily_activity: {
+    date: string;
+    plays: number;
+    active_users: number;
+    signups: number;
+  }[];
+  runtime: {
+    google_oauth_enabled: boolean;
+    yt_cookies_configured: boolean;
+    max_concurrent_extractions: string;
+  };
+}
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  display_name: string;
+  email: string;
+  auth_method: 'google' | 'password';
+  avatar_color: string;
+  avatar_url: string;
+  created_at: string;
+  last_active_at: string;
+  plays_count: number;
+  likes_count: number;
+  playlists_count: number;
+  favorite_artists_count: number;
+}
+
+export interface AdminUserDetail {
+  user: AdminUserSummary;
+  recent_plays: (Track & { played_at: string })[];
+  playlists: UserPlaylist[];
+  favorite_artists: { name: string; thumbnail: string; added_at: string }[];
+}
+
+export interface AdminActivityEvent {
+  id: string;
+  type: 'play' | 'playlist_created' | 'signup';
+  timestamp: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_color: string;
+  title: string;
+  subtitle: string;
+  thumbnail: string;
+  video_id?: string;
+}
+
+export interface AdminAnalytics {
+  top_tracks: {
+    video_id: string;
+    title: string;
+    artist: string;
+    thumbnail: string;
+    plays: number;
+    unique_listeners: number;
+    last_played_at: string;
+  }[];
+  top_artists: {
+    artist: string;
+    thumbnail: string;
+    plays: number;
+    unique_listeners: number;
+  }[];
+  top_playlists: {
+    id: string;
+    name: string;
+    user_id: string;
+    created_at: string;
+    owner_username: string | null;
+    owner_display_name: string | null;
+    track_count: number;
+  }[];
+}
