@@ -154,14 +154,18 @@ export function App() {
   const activePlayRef = useRef<{
     videoId: string;
     historyId: number | null;
+    recording: boolean;
     playedSeconds: number;
     lastTickMs: number | null;
+    lastAudioTime: number | null;
     lastFlushedSeconds: number;
   }>({
     videoId: '',
     historyId: null,
+    recording: false,
     playedSeconds: 0,
     lastTickMs: null,
+    lastAudioTime: null,
     lastFlushedSeconds: 0,
   });
 
@@ -385,19 +389,34 @@ export function App() {
     }
   }, [activeView]);
 
-  const flushPlayProgress = useCallback((keepalive = false) => {
+  const accumulatePlayDelta = useCallback(() => {
+    const audio = audioRef.current;
     const p = activePlayRef.current;
-    if (p.lastTickMs !== null) {
-      const elapsed = Math.min(5, Math.max(0, (Date.now() - p.lastTickMs) / 1000));
-      p.playedSeconds += elapsed;
-      p.lastTickMs = Date.now();
+    if (!audio || p.lastTickMs === null || p.lastAudioTime === null) return;
+    const now = Date.now();
+    const wallElapsed = Math.max(0, (now - p.lastTickMs) / 1000);
+    const curAudioTime = audio.currentTime;
+    const audioDelta = curAudioTime - p.lastAudioTime;
+    const maxAllowed = wallElapsed * Math.max(1, audio.playbackRate || 1) + 1.5;
+    if (audioDelta > 0 && audioDelta <= maxAllowed) {
+      p.playedSeconds += audioDelta;
     }
-    const rounded = Math.floor(p.playedSeconds);
-    if (p.historyId && rounded > p.lastFlushedSeconds) {
-      p.lastFlushedSeconds = rounded;
-      api.updateHistoryProgress(p.historyId, rounded, keepalive).catch(() => {});
-    }
+    p.lastTickMs = now;
+    p.lastAudioTime = curAudioTime;
   }, []);
+
+  const flushPlayProgress = useCallback(
+    (keepalive = false) => {
+      accumulatePlayDelta();
+      const p = activePlayRef.current;
+      const rounded = Math.floor(p.playedSeconds);
+      if (p.historyId && rounded > p.lastFlushedSeconds) {
+        p.lastFlushedSeconds = rounded;
+        api.updateHistoryProgress(p.historyId, rounded, keepalive).catch(() => {});
+      }
+    },
+    [accumulatePlayDelta]
+  );
 
   useEffect(() => {
     const onPageHide = () => flushPlayProgress(true);
@@ -416,8 +435,10 @@ export function App() {
       activePlayRef.current = {
         videoId: track.video_id,
         historyId: null,
+        recording: true,
         playedSeconds: 0,
         lastTickMs: null,
+        lastAudioTime: null,
         lastFlushedSeconds: 0,
       };
 
@@ -451,12 +472,24 @@ export function App() {
       api
         .recordHistory(track)
         .then((res) => {
-          if (res?.id && activePlayRef.current.videoId === track.video_id) {
-            activePlayRef.current.historyId = res.id;
+          if (activePlayRef.current.videoId === track.video_id) {
+            activePlayRef.current.recording = false;
+            if (res?.id) {
+              activePlayRef.current.historyId = res.id;
+              const rounded = Math.floor(activePlayRef.current.playedSeconds);
+              if (rounded > 0) {
+                activePlayRef.current.lastFlushedSeconds = rounded;
+                api.updateHistoryProgress(res.id, rounded).catch(() => {});
+              }
+            }
           }
           api.getHistory().then((r) => setRecentHistory(r.tracks)).catch(() => {});
         })
-        .catch(() => {});
+        .catch(() => {
+          if (activePlayRef.current.videoId === track.video_id) {
+            activePlayRef.current.recording = false;
+          }
+        });
 
       const hasContext = Boolean(contextList && contextList.length > 0);
       if (!preserveQueue) {
@@ -983,10 +1016,7 @@ export function App() {
             setCurrentTime(audioRef.current.currentTime);
             const p = activePlayRef.current;
             if (!audioRef.current.paused && p.lastTickMs !== null) {
-              const now = Date.now();
-              const elapsed = Math.min(2, Math.max(0, (now - p.lastTickMs) / 1000));
-              p.playedSeconds += elapsed;
-              p.lastTickMs = now;
+              accumulatePlayDelta();
               if (p.historyId && Math.floor(p.playedSeconds) - p.lastFlushedSeconds >= 10) {
                 flushPlayProgress();
               }
@@ -1010,21 +1040,56 @@ export function App() {
         onPlay={() => {
           setIsPlaying(true);
           setIsAudioLoading(false);
-          activePlayRef.current.lastTickMs = Date.now();
+          const p = activePlayRef.current;
+          p.lastTickMs = Date.now();
+          p.lastAudioTime = audioRef.current ? audioRef.current.currentTime : 0;
+          // If resumed from a restored session without a history row yet, create one
+          if (currentTrack && !p.historyId && !p.recording) {
+            p.videoId = currentTrack.video_id;
+            p.recording = true;
+            api
+              .recordHistory(currentTrack)
+              .then((res) => {
+                if (activePlayRef.current.videoId === currentTrack.video_id) {
+                  activePlayRef.current.recording = false;
+                  if (res?.id) {
+                    activePlayRef.current.historyId = res.id;
+                    const rounded = Math.floor(activePlayRef.current.playedSeconds);
+                    if (rounded > 0) {
+                      activePlayRef.current.lastFlushedSeconds = rounded;
+                      api.updateHistoryProgress(res.id, rounded).catch(() => {});
+                    }
+                  }
+                }
+              })
+              .catch(() => {
+                if (activePlayRef.current.videoId === currentTrack.video_id) {
+                  activePlayRef.current.recording = false;
+                }
+              });
+          }
         }}
         onPause={() => {
           setIsPlaying(false);
           flushPlayProgress();
           activePlayRef.current.lastTickMs = null;
+          activePlayRef.current.lastAudioTime = null;
         }}
         onEnded={() => {
           flushPlayProgress();
           activePlayRef.current.lastTickMs = null;
+          activePlayRef.current.lastAudioTime = null;
           if (repeat && audioRef.current) {
             audioRef.current.currentTime = 0;
             audioRef.current.play().catch(() => {});
           } else {
             handleNext();
+          }
+        }}
+        onSeeked={() => {
+          if (audioRef.current) {
+            activePlayRef.current.lastAudioTime = audioRef.current.currentTime;
+            activePlayRef.current.lastTickMs = audioRef.current.paused ? null : Date.now();
           }
         }}
         onError={() => {
