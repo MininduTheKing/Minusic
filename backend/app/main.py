@@ -546,6 +546,74 @@ def remove_playlist_track(
     return {"removed": db.remove_track_from_playlist(playlist_id, video_id, user_id=user_id)}
 
 
+class CollaboratorPayload(BaseModel):
+    username: str
+
+
+@app.post("/api/library/playlists/{playlist_id}/collaborators")
+def add_collaborator(
+    playlist_id: str,
+    payload: CollaboratorPayload,
+    user_id: str = Depends(get_current_user_id),
+) -> dict[str, Any]:
+    if user_id == "default":
+        raise HTTPException(status_code=401, detail="Please sign in first.")
+    try:
+        collab = db.add_playlist_collaborator(playlist_id, user_id, payload.username)
+        return {"collaborator": collab}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/library/playlists/{playlist_id}/collaborators/{target_user_id}")
+def remove_collaborator(
+    playlist_id: str,
+    target_user_id: str,
+    user_id: str = Depends(get_current_user_id),
+) -> dict[str, bool]:
+    if user_id == "default":
+        raise HTTPException(status_code=401, detail="Please sign in first.")
+    try:
+        removed = db.remove_playlist_collaborator(playlist_id, user_id, target_user_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail="Collaborator not found")
+        return {"removed": True}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@app.post("/api/library/blends")
+def create_blend(
+    payload: CollaboratorPayload,
+    user_id: str = Depends(get_current_user_id),
+) -> dict[str, Any]:
+    if user_id == "default":
+        raise HTTPException(status_code=401, detail="Please sign in first.")
+    try:
+        return db.create_blend(user_id, payload.username)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/library/blends/{playlist_id}/refresh")
+def refresh_blend(
+    playlist_id: str,
+    user_id: str = Depends(get_current_user_id),
+) -> dict[str, Any]:
+    if user_id == "default":
+        raise HTTPException(status_code=401, detail="Please sign in first.")
+    res = db.refresh_blend(playlist_id, user_id)
+    if not res:
+        raise HTTPException(status_code=404, detail="Blend not found")
+    return res
+
+
 @app.get("/api/library/history")
 def get_history(user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
     return {"tracks": db.get_recent_history(user_id=user_id)}

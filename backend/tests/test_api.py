@@ -304,3 +304,74 @@ def test_artist_profile_endpoint():
         assert len(data["top_songs"]) > 0
         assert len(data["albums"]) > 0
         assert len(data["related_artists"]) > 0
+
+
+def test_collaborators_and_blends():
+    with TestClient(app) as client:
+        reg_a = client.post(
+            "/api/auth/register",
+            json={"username": "alice", "display_name": "Alice", "password": "password1"},
+        ).json()
+        reg_b = client.post(
+            "/api/auth/register",
+            json={"username": "bob", "display_name": "Bob", "password": "password2"},
+        ).json()
+        ha = {"Authorization": f"Bearer {reg_a['token']}"}
+        hb = {"Authorization": f"Bearer {reg_b['token']}"}
+        bob_id = reg_b["user"]["id"]
+
+        # Record listening history for both users (with 1 shared artist/song)
+        shared_track = {"video_id": "t_shared", "title": "Yellow", "artist": "Coldplay", "duration": "4:29"}
+        track_a = {"video_id": "t_a", "title": "Creep", "artist": "Radiohead", "duration": "3:58"}
+        track_b = {"video_id": "t_b", "title": "Fix You", "artist": "Coldplay", "duration": "4:55"}
+
+        client.post("/api/library/history", json=shared_track, headers=ha)
+        client.post("/api/library/history", json=track_a, headers=ha)
+        client.post("/api/library/history", json=shared_track, headers=hb)
+        client.post("/api/library/history", json=track_b, headers=hb)
+
+        # 1. Collaborative playlist
+        pl = client.post("/api/library/playlists", json={"name": "Roadtrip"}, headers=ha).json()
+        pid = pl["id"]
+
+        # Invite Bob as collaborator
+        inv = client.post(
+            f"/api/library/playlists/{pid}/collaborators",
+            json={"username": "bob"},
+            headers=ha,
+        )
+        assert inv.status_code == 200
+        assert inv.json()["collaborator"]["username"] == "bob"
+
+        # Bob sees Roadtrip in his playlists and can add/remove tracks
+        bob_pls = client.get("/api/library/playlists", headers=hb).json()["playlists"]
+        assert any(p["id"] == pid and p["is_collaborator"] is True for p in bob_pls)
+        assert client.post(f"/api/library/playlists/{pid}/tracks", json=track_b, headers=hb).status_code == 200
+        detail = client.get(f"/api/library/playlists/{pid}", headers=hb).json()
+        assert len(detail["tracks"]) == 1
+        assert len(detail["collaborators"]) == 1
+
+        # Bob cannot delete Alice's playlist
+        assert client.delete(f"/api/library/playlists/{pid}", headers=hb).status_code == 404
+
+        # Alice removes Bob as collaborator
+        assert (
+            client.delete(f"/api/library/playlists/{pid}/collaborators/{bob_id}", headers=ha).status_code
+            == 200
+        )
+        assert client.get(f"/api/library/playlists/{pid}", headers=hb).status_code == 404
+
+        # 2. Spotify-style Blend
+        blend_res = client.post("/api/library/blends", json={"username": "bob"}, headers=ha)
+        assert blend_res.status_code == 200
+        blend = blend_res.json()
+        assert blend["is_blend"] is True
+        assert blend["blend_match_pct"] > 0
+        assert blend["track_count"] == 3
+
+        # Both Alice and Bob see the Blend and can refresh it
+        bob_pls2 = client.get("/api/library/playlists", headers=hb).json()["playlists"]
+        assert any(p["id"] == blend["id"] and p["is_blend"] is True for p in bob_pls2)
+        refreshed = client.post(f"/api/library/blends/{blend['id']}/refresh", headers=hb)
+        assert refreshed.status_code == 200
+        assert len(refreshed.json()["tracks"]) == 3

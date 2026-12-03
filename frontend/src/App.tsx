@@ -11,14 +11,19 @@ import {
   Play,
   Plus,
   Radio,
+  RefreshCw,
   Search as SearchIcon,
   Shuffle,
+  Sparkles,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { api, getAuthToken, setAuthToken } from './api';
 import { ArtistProfileView } from './components/ArtistProfileView';
 import { AuthScreen } from './components/AuthScreen';
+import { CollaboratorsModal } from './components/CollaboratorsModal';
+import { CreateBlendModal } from './components/CreateBlendModal';
 import { CreatePlaylistModal } from './components/CreatePlaylistModal';
 import { ImportPlaylistModal } from './components/ImportPlaylistModal';
 import { NowPlayingModal } from './components/NowPlayingModal';
@@ -122,6 +127,8 @@ export function App() {
 
   // Modals, Context Menu & Toasts
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [blendModalOpen, setBlendModalOpen] = useState(false);
+  const [collaboratorsModalOpen, setCollaboratorsModalOpen] = useState(false);
   const [pendingPlaylistTrack, setPendingPlaylistTrack] = useState<Track | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -1247,6 +1254,7 @@ export function App() {
           onOpenProfile={() => setProfileModalOpen(true)}
           onOpenCreatePlaylist={() => setCreateModalOpen(true)}
           onOpenImportPlaylist={() => setImportModalOpen(true)}
+          onOpenCreateBlend={() => setBlendModalOpen(true)}
         />
 
         {/* Scrollable Content */}
@@ -1743,7 +1751,15 @@ export function App() {
                       Your Library
                     </h1>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBlendModalOpen(true)}
+                      className="flex h-9 items-center gap-1.5 rounded-full border border-[#8FB59E]/40 bg-[#8FB59E]/10 px-3.5 text-[13px] text-[#8FB59E] active:scale-95 transition-transform"
+                    >
+                      <Sparkles size={14} strokeWidth={1.5} />
+                      <span>Blend</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setImportModalOpen(true)}
@@ -1939,14 +1955,63 @@ export function App() {
                         ? 'ALBUM'
                         : activeView.type === 'artist-mix'
                         ? 'ARTIST RADIO'
+                        : detailView.is_blend
+                        ? 'BLEND'
                         : 'PLAYLIST',
                       detailView.title || detailView.name || 'Playlist',
                       detailView.description,
-                      `${detailView.author || 'You'} · ${detailView.tracks.length} tracks`,
+                      `${detailView.owner?.display_name || detailView.author || 'You'} · ${detailView.tracks.length} tracks${
+                        detailView.collaborators && detailView.collaborators.length > 0
+                          ? ` · ${detailView.collaborators.length + 1} members`
+                          : ''
+                      }`,
                       detailView.tracks,
-                      activeView.type === 'user-playlist'
+                      activeView.type === 'user-playlist' && detailView.is_owner !== false
                         ? () => handleDeleteUserPlaylist(activeView.id)
                         : undefined
+                    )}
+                    {activeView.type === 'user-playlist' && (
+                      <div className="mb-4 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCollaboratorsModalOpen(true)}
+                          className="flex h-9 items-center gap-2 rounded-full border border-[#2C312E] bg-[#1A1D1B] px-3.5 text-[12px] font-medium text-[#E6EDE3] hover:border-[#8FB59E]/50 transition-colors"
+                        >
+                          <Users size={14} className="text-[#8FB59E]" />
+                          <span>
+                            Collaborators
+                            {detailView.collaborators && detailView.collaborators.length > 0
+                              ? ` (${detailView.collaborators.length})`
+                              : ''}
+                          </span>
+                        </button>
+                        {detailView.is_blend && (
+                          <>
+                            {typeof detailView.blend_match_pct === 'number' && (
+                              <span className="flex h-9 items-center gap-1.5 rounded-full bg-[#8FB59E]/15 px-3.5 text-[12px] font-semibold text-[#8FB59E]">
+                                <Sparkles size={13} />
+                                {detailView.blend_match_pct}% Taste Match
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const updated = await api.refreshBlend(activeView.id);
+                                  setDetailView(updated);
+                                  showToast('Blend refreshed with latest listens');
+                                } catch {
+                                  showToast("Couldn't refresh Blend");
+                                }
+                              }}
+                              className="flex h-9 items-center gap-1.5 rounded-full border border-[#2C312E] bg-[#1A1D1B] px-3.5 text-[12px] text-[#A3ACA5] hover:text-[#E6EDE3] transition-colors"
+                            >
+                              <RefreshCw size={13} />
+                              <span>Refresh Blend</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
                     )}
                     {detailView.tracks.length > 0 && (
                       <div className="mb-4 max-w-xs">
@@ -2131,6 +2196,62 @@ export function App() {
         onClose={() => setImportModalOpen(false)}
         onImport={handleImportPlaylist}
       />
+
+      <CreateBlendModal
+        open={blendModalOpen}
+        onClose={() => setBlendModalOpen(false)}
+        onCreateBlend={async (username) => {
+          const created = await api.createBlend(username);
+          setUserPlaylists((prev) => [created, ...prev]);
+          navigate({ type: 'user-playlist', id: created.id });
+          showToast(`Created "${created.name}" (${created.blend_match_pct ?? 50}% match)`);
+        }}
+      />
+
+      {activeView.type === 'user-playlist' && detailView && (
+        <CollaboratorsModal
+          open={collaboratorsModalOpen}
+          playlistName={detailView.name || detailView.title || 'Playlist'}
+          isOwner={detailView.is_owner !== false}
+          currentUserId={currentUser.id}
+          owner={detailView.owner}
+          collaborators={detailView.collaborators || []}
+          onClose={() => setCollaboratorsModalOpen(false)}
+          onAddCollaborator={async (username) => {
+            const res = await api.addCollaborator(activeView.id, username);
+            setDetailView((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    collaborators: [...(prev.collaborators || []), res.collaborator],
+                  }
+                : prev
+            );
+            refreshLibrary();
+            showToast(`Added @${res.collaborator.username} as collaborator`);
+          }}
+          onRemoveCollaborator={async (targetUserId) => {
+            await api.removeCollaborator(activeView.id, targetUserId);
+            if (targetUserId === currentUser.id) {
+              setCollaboratorsModalOpen(false);
+              refreshLibrary();
+              navigate({ type: 'home' });
+              showToast('Left playlist');
+            } else {
+              setDetailView((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      collaborators: (prev.collaborators || []).filter((c) => c.id !== targetUserId),
+                    }
+                  : prev
+              );
+              refreshLibrary();
+              showToast('Collaborator removed');
+            }
+          }}
+        />
+      )}
 
       <ProfileModal
         open={profileModalOpen}

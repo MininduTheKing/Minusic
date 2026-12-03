@@ -5,6 +5,7 @@ export interface Track {
   album?: string;
   duration?: string;
   thumbnail?: string;
+  added_by?: string;
 }
 
 export interface SyncedLyricLine {
@@ -35,12 +36,28 @@ export interface MoodItem {
   params: string;
 }
 
+export interface PlaylistCollaborator {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_color: string;
+  avatar_url?: string;
+  added_at?: string;
+}
+
 export interface UserPlaylist {
   id: string;
   name: string;
   description: string;
   created_at: string;
   track_count: number;
+  is_owner?: boolean;
+  is_collaborator?: boolean;
+  is_blend?: boolean;
+  blend_match_pct?: number | null;
+  collaborators_count?: number;
+  owner_username?: string;
+  owner_display_name?: string;
 }
 
 export interface FavoriteArtist {
@@ -67,6 +84,12 @@ export interface PlaylistDetail {
   description: string;
   author?: string;
   thumbnail?: string;
+  is_owner?: boolean;
+  is_collaborator?: boolean;
+  is_blend?: boolean;
+  blend_match_pct?: number | null;
+  owner?: PlaylistCollaborator;
+  collaborators?: PlaylistCollaborator[];
   tracks: Track[];
 }
 

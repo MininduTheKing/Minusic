@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { BarChart3, Download, Heart, Home, Library, ListMusic, Plus, Search } from 'lucide-react';
+import { BarChart3, Download, Heart, Home, Library, ListMusic, Plus, Search, Sparkles } from 'lucide-react';
 import type { ActiveView, UserPlaylist, UserProfile } from '../types';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -11,6 +11,7 @@ interface SidebarProps {
   onOpenProfile: () => void;
   onOpenCreatePlaylist: () => void;
   onOpenImportPlaylist: () => void;
+  onOpenCreateBlend: () => void;
 }
 
 export function Sidebar({
@@ -21,6 +22,7 @@ export function Sidebar({
   onOpenProfile,
   onOpenCreatePlaylist,
   onOpenImportPlaylist,
+  onOpenCreateBlend,
 }: SidebarProps) {
   const [expanded, setExpanded] = useState(false);
   const hoverTimerRef = useRef<number | null>(null);
@@ -171,6 +173,18 @@ export function Sidebar({
             </span>
           )}
           <div className={`flex items-center gap-1 ${expanded ? 'flex-row' : 'flex-col'}`}>
+            <button
+              type="button"
+              onClick={() => {
+                setExpanded(false);
+                onOpenCreateBlend();
+              }}
+              title="Create Blend with a friend"
+              aria-label="Create Blend"
+              className="flex h-8 w-8 items-center justify-center rounded-md text-[#8FB59E] hover:bg-[#242825] hover:text-[#A6C7B3] active:scale-95 transition-all"
+            >
+              <Sparkles size={16} strokeWidth={1.5} />
+            </button>
             <button
               type="button"
               onClick={() => {

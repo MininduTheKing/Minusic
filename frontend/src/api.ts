@@ -5,6 +5,7 @@ import type {
   AdminUserDetail,
   AdminUserSummary,
   ArtistProfile,
+  PlaylistCollaborator,
   DiscoverShelf,
   FavoriteArtist,
   MoodItem,
@@ -166,6 +167,28 @@ export const api = {
       `/api/library/playlists/${encodeURIComponent(id)}/tracks/${encodeURIComponent(videoId)}`,
       { method: 'DELETE' }
     ),
+  addCollaborator: (playlistId: string, username: string) =>
+    request<{ collaborator: PlaylistCollaborator }>(
+      `/api/library/playlists/${encodeURIComponent(playlistId)}/collaborators`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ username }),
+      }
+    ),
+  removeCollaborator: (playlistId: string, targetUserId: string) =>
+    request<{ removed: boolean }>(
+      `/api/library/playlists/${encodeURIComponent(playlistId)}/collaborators/${encodeURIComponent(targetUserId)}`,
+      { method: 'DELETE' }
+    ),
+  createBlend: (username: string) =>
+    request<UserPlaylist>('/api/library/blends', {
+      method: 'POST',
+      body: JSON.stringify({ username }),
+    }),
+  refreshBlend: (playlistId: string) =>
+    request<PlaylistDetail>(`/api/library/blends/${encodeURIComponent(playlistId)}/refresh`, {
+      method: 'POST',
+    }),
 
   getHistory: () => request<{ tracks: Track[] }>('/api/library/history'),
   recordHistory: (track: Track) =>

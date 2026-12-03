@@ -187,7 +187,16 @@ def init_db() -> None:
                 user_id TEXT NOT NULL DEFAULT 'default',
                 name TEXT NOT NULL,
                 description TEXT DEFAULT '',
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                is_blend INTEGER NOT NULL DEFAULT 0,
+                blend_match_pct INTEGER DEFAULT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS playlist_collaborators (
+                playlist_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                added_at TEXT NOT NULL,
+                PRIMARY KEY (playlist_id, user_id)
             );
 
             CREATE TABLE IF NOT EXISTS playlist_tracks (
@@ -201,6 +210,7 @@ def init_db() -> None:
                 thumbnail TEXT DEFAULT '',
                 position INTEGER NOT NULL,
                 added_at TEXT NOT NULL,
+                added_by TEXT DEFAULT '',
                 FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE,
                 UNIQUE(playlist_id, video_id)
             );
@@ -297,6 +307,12 @@ def init_db() -> None:
         # Add user_id / google columns if upgrading from earlier schema
         if not _column_exists(conn, "playlists", "user_id"):
             conn.execute("ALTER TABLE playlists ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default'")
+        if not _column_exists(conn, "playlists", "is_blend"):
+            conn.execute("ALTER TABLE playlists ADD COLUMN is_blend INTEGER NOT NULL DEFAULT 0")
+        if not _column_exists(conn, "playlists", "blend_match_pct"):
+            conn.execute("ALTER TABLE playlists ADD COLUMN blend_match_pct INTEGER DEFAULT NULL")
+        if not _column_exists(conn, "playlist_tracks", "added_by"):
+            conn.execute("ALTER TABLE playlist_tracks ADD COLUMN added_by TEXT DEFAULT ''")
         if not _column_exists(conn, "play_history", "user_id"):
             conn.execute("ALTER TABLE play_history ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default'")
         if not _column_exists(conn, "play_history", "played_seconds"):
@@ -515,20 +531,60 @@ def remove_like(video_id: str, user_id: str = "default") -> bool:
 # --- Playlists ---
 
 
+def _can_access_playlist(conn: Any, playlist_id: str, user_id: str) -> dict[str, Any] | None:
+    pl = conn.execute(
+        """
+        SELECT id, user_id, name, description, created_at,
+               COALESCE(is_blend, 0) AS is_blend, blend_match_pct
+        FROM playlists
+        WHERE id = ?
+        """,
+        (playlist_id,),
+    ).fetchone()
+    if not pl:
+        return None
+    if pl["user_id"] == user_id:
+        return dict(pl)
+    collab = conn.execute(
+        "SELECT 1 FROM playlist_collaborators WHERE playlist_id = ? AND user_id = ?",
+        (playlist_id, user_id),
+    ).fetchone()
+    return dict(pl) if collab else None
+
+
 def list_playlists(user_id: str = "default") -> list[dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT p.id, p.name, p.description, p.created_at, COUNT(pt.id) AS track_count
+            SELECT p.id, p.user_id, p.name, p.description, p.created_at,
+                   COALESCE(p.is_blend, 0) AS is_blend,
+                   p.blend_match_pct,
+                   u.username AS owner_username,
+                   u.display_name AS owner_display_name,
+                   COUNT(DISTINCT pt.id) AS track_count,
+                   COUNT(DISTINCT pc_all.user_id) AS collaborators_count
             FROM playlists p
+            LEFT JOIN users u ON u.id = p.user_id
             LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+            LEFT JOIN playlist_collaborators pc_all ON pc_all.playlist_id = p.id
             WHERE p.user_id = ?
+               OR EXISTS (
+                   SELECT 1 FROM playlist_collaborators pc_me
+                   WHERE pc_me.playlist_id = p.id AND pc_me.user_id = ?
+               )
             GROUP BY p.id
             ORDER BY p.created_at DESC
             """,
-            (user_id,),
+            (user_id, user_id),
         ).fetchall()
-        return [dict(r) for r in rows]
+        result = []
+        for r in rows:
+            d = dict(r)
+            d["is_owner"] = d["user_id"] == user_id
+            d["is_collaborator"] = not d["is_owner"]
+            d["is_blend"] = bool(d["is_blend"])
+            result.append(d)
+        return result
 
 
 def create_playlist(name: str, description: str = "", user_id: str = "default") -> dict[str, Any]:
@@ -545,45 +601,78 @@ def create_playlist(name: str, description: str = "", user_id: str = "default") 
         "description": description.strip(),
         "created_at": now,
         "track_count": 0,
+        "is_owner": True,
+        "is_collaborator": False,
+        "is_blend": False,
+        "blend_match_pct": None,
+        "collaborators_count": 0,
     }
 
 
 def get_playlist(playlist_id: str, user_id: str = "default") -> dict[str, Any] | None:
     with get_conn() as conn:
-        pl = conn.execute(
-            "SELECT id, name, description, created_at FROM playlists WHERE id = ? AND user_id = ?",
-            (playlist_id, user_id),
-        ).fetchone()
+        pl = _can_access_playlist(conn, playlist_id, user_id)
         if not pl:
             return None
+        owner_row = conn.execute(
+            "SELECT id, username, display_name, avatar_color, avatar_url FROM users WHERE id = ?",
+            (pl["user_id"],),
+        ).fetchone()
+        collab_rows = conn.execute(
+            """
+            SELECT u.id, u.username, u.display_name, u.avatar_color, u.avatar_url, pc.added_at
+            FROM playlist_collaborators pc
+            JOIN users u ON u.id = pc.user_id
+            WHERE pc.playlist_id = ?
+            ORDER BY pc.added_at ASC
+            """,
+            (playlist_id,),
+        ).fetchall()
         tracks = conn.execute(
             """
-            SELECT video_id, title, artist, album, duration, thumbnail, position, added_at
+            SELECT video_id, title, artist, album, duration, thumbnail, position, added_at, added_by
             FROM playlist_tracks
             WHERE playlist_id = ?
             ORDER BY position ASC, id ASC
             """,
             (playlist_id,),
         ).fetchall()
-        return {**dict(pl), "tracks": [dict(t) for t in tracks]}
+        return {
+            "id": pl["id"],
+            "name": pl["name"],
+            "description": pl["description"],
+            "created_at": pl["created_at"],
+            "is_owner": pl["user_id"] == user_id,
+            "is_collaborator": pl["user_id"] != user_id,
+            "is_blend": bool(pl["is_blend"]),
+            "blend_match_pct": pl["blend_match_pct"],
+            "owner": dict(owner_row) if owner_row else {"id": pl["user_id"], "username": "you", "display_name": "You"},
+            "collaborators": [dict(c) for c in collab_rows],
+            "tracks": [dict(t) for t in tracks],
+        }
 
 
 def delete_playlist(playlist_id: str, user_id: str = "default") -> bool:
     with get_conn() as conn:
-        cur = conn.execute(
-            "DELETE FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user_id)
-        )
+        exists = conn.execute(
+            "SELECT id FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user_id)
+        ).fetchone()
+        if not exists:
+            return False
+        conn.execute("DELETE FROM playlist_collaborators WHERE playlist_id = ?", (playlist_id,))
+        conn.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?", (playlist_id,))
+        cur = conn.execute("DELETE FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user_id))
         return cur.rowcount > 0
 
 
 def add_track_to_playlist(playlist_id: str, track: dict[str, Any], user_id: str = "default") -> bool:
     now = _now_iso()
     with get_conn() as conn:
-        pl = conn.execute(
-            "SELECT id FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user_id)
-        ).fetchone()
+        pl = _can_access_playlist(conn, playlist_id, user_id)
         if not pl:
             return False
+        user_row = conn.execute("SELECT display_name, username FROM users WHERE id = ?", (user_id,)).fetchone()
+        added_by = (user_row["display_name"] or user_row["username"]) if user_row else ""
         max_pos_row = conn.execute(
             "SELECT COALESCE(MAX(position), 0) AS m FROM playlist_tracks WHERE playlist_id = ?",
             (playlist_id,),
@@ -591,8 +680,8 @@ def add_track_to_playlist(playlist_id: str, track: dict[str, Any], user_id: str 
         max_pos = max_pos_row["m"] if max_pos_row else 0
         conn.execute(
             """
-            INSERT INTO playlist_tracks (playlist_id, video_id, title, artist, album, duration, thumbnail, position, added_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO playlist_tracks (playlist_id, video_id, title, artist, album, duration, thumbnail, position, added_at, added_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(playlist_id, video_id) DO NOTHING
             """,
             (
@@ -605,6 +694,7 @@ def add_track_to_playlist(playlist_id: str, track: dict[str, Any], user_id: str 
                 track.get("thumbnail", ""),
                 max_pos + 1,
                 now,
+                added_by,
             ),
         )
         return True
@@ -612,15 +702,270 @@ def add_track_to_playlist(playlist_id: str, track: dict[str, Any], user_id: str 
 
 def remove_track_from_playlist(playlist_id: str, video_id: str, user_id: str = "default") -> bool:
     with get_conn() as conn:
-        pl = conn.execute(
-            "SELECT id FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user_id)
-        ).fetchone()
+        pl = _can_access_playlist(conn, playlist_id, user_id)
         if not pl:
             return False
         cur = conn.execute(
             "DELETE FROM playlist_tracks WHERE playlist_id = ? AND video_id = ?", (playlist_id, video_id)
         )
         return cur.rowcount > 0
+
+
+def add_playlist_collaborator(
+    playlist_id: str, owner_user_id: str, target_username: str
+) -> dict[str, Any]:
+    clean_user = target_username.strip().lstrip("@").lower()
+    if not clean_user:
+        raise ValueError("Username is required.")
+    now = _now_iso()
+    with get_conn() as conn:
+        pl = conn.execute(
+            "SELECT id, user_id FROM playlists WHERE id = ? AND user_id = ?",
+            (playlist_id, owner_user_id),
+        ).fetchone()
+        if not pl:
+            raise PermissionError("Only the playlist owner can add collaborators.")
+        target = conn.execute(
+            "SELECT id, username, display_name, avatar_color, avatar_url FROM users WHERE LOWER(username) = ?",
+            (clean_user,),
+        ).fetchone()
+        if not target:
+            raise LookupError(f"User @{clean_user} not found.")
+        if target["id"] == owner_user_id:
+            raise ValueError("You are already the owner of this playlist.")
+        conn.execute(
+            """
+            INSERT INTO playlist_collaborators (playlist_id, user_id, added_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(playlist_id, user_id) DO NOTHING
+            """,
+            (playlist_id, target["id"], now),
+        )
+        return {**dict(target), "added_at": now}
+
+
+def remove_playlist_collaborator(
+    playlist_id: str, actor_user_id: str, target_user_id: str
+) -> bool:
+    with get_conn() as conn:
+        pl = conn.execute("SELECT user_id FROM playlists WHERE id = ?", (playlist_id,)).fetchone()
+        if not pl:
+            return False
+        if pl["user_id"] != actor_user_id and actor_user_id != target_user_id:
+            raise PermissionError("Not allowed to remove this collaborator.")
+        cur = conn.execute(
+            "DELETE FROM playlist_collaborators WHERE playlist_id = ? AND user_id = ?",
+            (playlist_id, target_user_id),
+        )
+        return cur.rowcount > 0
+
+
+def _user_blend_pool(conn: Any, user_id: str) -> tuple[list[dict[str, Any]], set[str], set[str]]:
+    top_plays = conn.execute(
+        """
+        SELECT video_id, MAX(title) AS title, MAX(artist) AS artist,
+               MAX(album) AS album, MAX(duration) AS duration, MAX(thumbnail) AS thumbnail,
+               COUNT(*) AS plays
+        FROM play_history
+        WHERE user_id = ?
+        GROUP BY video_id
+        ORDER BY plays DESC, MAX(played_at) DESC
+        LIMIT 30
+        """,
+        (user_id,),
+    ).fetchall()
+    liked = conn.execute(
+        """
+        SELECT video_id, title, artist, album, duration, thumbnail
+        FROM liked_songs
+        WHERE user_id = ?
+        ORDER BY liked_at DESC
+        LIMIT 30
+        """,
+        (user_id,),
+    ).fetchall()
+
+    seen: set[str] = set()
+    tracks: list[dict[str, Any]] = []
+    artists: set[str] = set()
+    for r in [*top_plays, *liked]:
+        vid = r["video_id"]
+        if vid not in seen:
+            seen.add(vid)
+            tracks.append(dict(r))
+        for part in (r["artist"] or "").split(","):
+            a = part.strip().lower()
+            if a and a != "unknown artist":
+                artists.add(a)
+    return tracks, seen, artists
+
+
+def _compute_blend_tracks_and_match(
+    conn: Any, member_ids: list[str]
+) -> tuple[list[dict[str, Any]], int]:
+    pools: list[tuple[str, str, list[dict[str, Any]], set[str], set[str]]] = []
+    for uid in member_ids:
+        u = conn.execute("SELECT id, display_name, username FROM users WHERE id = ?", (uid,)).fetchone()
+        label = (u["display_name"] or u["username"]) if u else uid
+        tracks, vids, arts = _user_blend_pool(conn, uid)
+        pools.append((uid, label, tracks, vids, arts))
+
+    # Compute taste match % across member pairs
+    match_scores: list[float] = []
+    for i in range(len(pools)):
+        for j in range(i + 1, len(pools)):
+            _, _, _, vids_a, arts_a = pools[i]
+            _, _, _, vids_b, arts_b = pools[j]
+            if not (vids_a or arts_a) or not (vids_b or arts_b):
+                match_scores.append(50.0)
+                continue
+            vid_union = vids_a | vids_b
+            art_union = arts_a | arts_b
+            vid_overlap = len(vids_a & vids_b) / len(vid_union) if vid_union else 0.0
+            art_overlap = len(arts_a & arts_b) / len(art_union) if art_union else 0.0
+            raw = 25.0 + (art_overlap * 55.0) + (vid_overlap * 45.0)
+            match_scores.append(min(99.0, max(18.0, raw)))
+
+    match_pct = round(sum(match_scores) / len(match_scores)) if match_scores else 50
+
+    # Shared tracks first, then round-robin interleave from each member
+    all_vids_counts: dict[str, int] = {}
+    for _, _, _, vids, _ in pools:
+        for v in vids:
+            all_vids_counts[v] = all_vids_counts.get(v, 0) + 1
+
+    blended: list[dict[str, Any]] = []
+    used: set[str] = set()
+
+    for _, _, tracks, _, _ in pools:
+        for t in tracks:
+            if all_vids_counts.get(t["video_id"], 0) > 1 and t["video_id"] not in used:
+                used.add(t["video_id"])
+                blended.append({**t, "added_by": "Shared taste"})
+
+    max_len = max((len(p[2]) for p in pools), default=0)
+    for idx in range(max_len):
+        for _, label, tracks, _, _ in pools:
+            if idx < len(tracks):
+                t = tracks[idx]
+                if t["video_id"] not in used:
+                    used.add(t["video_id"])
+                    blended.append({**t, "added_by": label})
+                    if len(blended) >= 30:
+                        return blended, match_pct
+    return blended[:30], match_pct
+
+
+def create_blend(owner_user_id: str, target_username: str) -> dict[str, Any]:
+    clean_user = target_username.strip().lstrip("@").lower()
+    if not clean_user:
+        raise ValueError("Friend's username is required.")
+    now = _now_iso()
+    with get_conn() as conn:
+        owner = conn.execute(
+            "SELECT id, username, display_name FROM users WHERE id = ?", (owner_user_id,)
+        ).fetchone()
+        if not owner:
+            raise LookupError("Account not found.")
+        target = conn.execute(
+            "SELECT id, username, display_name FROM users WHERE LOWER(username) = ?",
+            (clean_user,),
+        ).fetchone()
+        if not target:
+            raise LookupError(f"User @{clean_user} not found.")
+        if target["id"] == owner_user_id:
+            raise ValueError("Enter a friend's username to create a Blend.")
+
+        blended_tracks, match_pct = _compute_blend_tracks_and_match(conn, [owner_user_id, target["id"]])
+        name_a = (owner["display_name"] or owner["username"]).split()[0]
+        name_b = (target["display_name"] or target["username"]).split()[0]
+        pid = str(uuid.uuid4())[:8]
+        title = f"{name_a} + {name_b} Blend"
+        desc = f"{match_pct}% taste match · Personalized mix of {owner['display_name']} & {target['display_name']}"
+
+        conn.execute(
+            """
+            INSERT INTO playlists (id, user_id, name, description, created_at, is_blend, blend_match_pct)
+            VALUES (?, ?, ?, ?, ?, 1, ?)
+            """,
+            (pid, owner_user_id, title, desc, now, match_pct),
+        )
+        conn.execute(
+            "INSERT INTO playlist_collaborators (playlist_id, user_id, added_at) VALUES (?, ?, ?)",
+            (pid, target["id"], now),
+        )
+        for pos, t in enumerate(blended_tracks, start=1):
+            conn.execute(
+                """
+                INSERT INTO playlist_tracks
+                (playlist_id, video_id, title, artist, album, duration, thumbnail, position, added_at, added_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    pid,
+                    t["video_id"],
+                    t["title"],
+                    t["artist"],
+                    t.get("album", ""),
+                    t.get("duration", ""),
+                    t.get("thumbnail", ""),
+                    pos,
+                    now,
+                    t.get("added_by", ""),
+                ),
+            )
+    return {
+        "id": pid,
+        "name": title,
+        "description": desc,
+        "created_at": now,
+        "track_count": len(blended_tracks),
+        "is_owner": True,
+        "is_collaborator": False,
+        "is_blend": True,
+        "blend_match_pct": match_pct,
+        "collaborators_count": 1,
+    }
+
+
+def refresh_blend(playlist_id: str, actor_user_id: str) -> dict[str, Any] | None:
+    now = _now_iso()
+    with get_conn() as conn:
+        pl = _can_access_playlist(conn, playlist_id, actor_user_id)
+        if not pl or not pl.get("is_blend"):
+            return None
+        collab_rows = conn.execute(
+            "SELECT user_id FROM playlist_collaborators WHERE playlist_id = ? ORDER BY added_at ASC",
+            (playlist_id,),
+        ).fetchall()
+        member_ids = [pl["user_id"], *[r["user_id"] for r in collab_rows]]
+        blended_tracks, match_pct = _compute_blend_tracks_and_match(conn, member_ids)
+        conn.execute(
+            "UPDATE playlists SET blend_match_pct = ? WHERE id = ?",
+            (match_pct, playlist_id),
+        )
+        conn.execute("DELETE FROM playlist_tracks WHERE playlist_id = ?", (playlist_id,))
+        for pos, t in enumerate(blended_tracks, start=1):
+            conn.execute(
+                """
+                INSERT INTO playlist_tracks
+                (playlist_id, video_id, title, artist, album, duration, thumbnail, position, added_at, added_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    playlist_id,
+                    t["video_id"],
+                    t["title"],
+                    t["artist"],
+                    t.get("album", ""),
+                    t.get("duration", ""),
+                    t.get("thumbnail", ""),
+                    pos,
+                    now,
+                    t.get("added_by", ""),
+                ),
+            )
+    return get_playlist(playlist_id, actor_user_id)
 
 
 # --- Play History ---
