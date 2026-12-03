@@ -1249,7 +1249,11 @@ export function App() {
               aria-label="Open profile"
               className="md:hidden flex shrink-0 items-center gap-2 rounded-full border border-[#2C312E] bg-[#1A1D1B] p-1 pr-2.5 text-[12px] text-[#E6EDE3] active:scale-95 transition-transform"
             >
-              <ProfileAvatar name={currentUser.display_name} size="sm" />
+              <ProfileAvatar
+                name={currentUser.display_name}
+                avatarUrl={currentUser.avatar_url}
+                size="sm"
+              />
               <span className="max-w-[80px] truncate">{currentUser.display_name}</span>
             </button>
           </div>

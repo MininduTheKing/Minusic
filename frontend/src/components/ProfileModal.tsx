@@ -163,7 +163,7 @@ export function ProfileModal({
 
           <div className="flex items-center gap-4">
             <div className="scale-125 origin-left mr-2">
-              <ProfileAvatar name={user.display_name} size="md" />
+              <ProfileAvatar name={user.display_name} avatarUrl={user.avatar_url} size="md" />
             </div>
             <div className="min-w-0 flex-1">
               <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#A6C7B3]">

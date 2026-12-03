@@ -252,7 +252,7 @@ export function Sidebar({
                 expanded ? 'justify-start' : 'justify-center'
               }`}
             >
-              <ProfileAvatar name={user.display_name} size="md" />
+              <ProfileAvatar name={user.display_name} avatarUrl={user.avatar_url} size="md" />
               {expanded && (
                 <div className="min-w-0 text-left">
                   <div className="truncate text-[13px] font-medium text-[#E6EDE3]">
