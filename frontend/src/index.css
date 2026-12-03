@@ -65,6 +65,13 @@ html, body, #root {
   color: var(--text-1);
   overscroll-behavior: none;
   -webkit-overflow-scrolling: touch;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button, a, [role="button"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button:not(:disabled) {

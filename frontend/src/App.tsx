@@ -806,15 +806,27 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [activeView.type, runSearch, searchFilter, searchQuery]);
 
-  const handleToggleLike = async (track: Track) => {
-    if (likedIds.has(track.video_id)) {
-      await api.unlikeTrack(track.video_id);
+  const handleToggleLike = (track: Track) => {
+    const wasLiked = likedIds.has(track.video_id);
+    if (wasLiked) {
       setLikes((prev) => prev.filter((t) => t.video_id !== track.video_id));
       showToast('Removed from Liked Songs');
+      api.unlikeTrack(track.video_id).catch(() => {
+        setLikes((prev) => (prev.some((t) => t.video_id === track.video_id) ? prev : [track, ...prev]));
+        showToast("Couldn't remove from Liked Songs");
+      });
     } else {
-      const saved = await api.likeTrack(track);
-      setLikes((prev) => [saved, ...prev]);
+      setLikes((prev) => (prev.some((t) => t.video_id === track.video_id) ? prev : [track, ...prev]));
       showToast('Saved to Liked Songs');
+      api
+        .likeTrack(track)
+        .then((saved) => {
+          setLikes((prev) => prev.map((t) => (t.video_id === track.video_id ? saved : t)));
+        })
+        .catch(() => {
+          setLikes((prev) => prev.filter((t) => t.video_id !== track.video_id));
+          showToast("Couldn't save to Liked Songs");
+        });
     }
   };
 
@@ -846,20 +858,42 @@ export function App() {
     showToast(`Imported ${res.imported_count} tracks into "${res.playlist.name}"`);
   };
 
-  const handleAddToPlaylist = async (playlistId: string, track: Track) => {
-    await api.addTrackToPlaylist(playlistId, track);
-    refreshLibrary();
+  const handleAddToPlaylist = (playlistId: string, track: Track) => {
     const pl = userPlaylists.find((p) => p.id === playlistId);
     showToast(pl ? `Added to ${pl.name}` : 'Added to playlist');
+    setUserPlaylists((prev) =>
+      prev.map((p) => (p.id === playlistId ? { ...p, track_count: p.track_count + 1 } : p))
+    );
+    api.addTrackToPlaylist(playlistId, track).catch(() => {
+      setUserPlaylists((prev) =>
+        prev.map((p) =>
+          p.id === playlistId ? { ...p, track_count: Math.max(0, p.track_count - 1) } : p
+        )
+      );
+      showToast("Couldn't add to playlist");
+    });
   };
 
-  const handleRemoveFromPlaylist = async (playlistId: string, videoId: string) => {
-    await api.removeTrackFromPlaylist(playlistId, videoId);
+  const handleRemoveFromPlaylist = (playlistId: string, videoId: string) => {
+    const prevTracks = detailView?.tracks;
     setDetailView((prev) =>
       prev ? { ...prev, tracks: prev.tracks.filter((t) => t.video_id !== videoId) } : prev
     );
-    refreshLibrary();
+    setUserPlaylists((prev) =>
+      prev.map((p) =>
+        p.id === playlistId ? { ...p, track_count: Math.max(0, p.track_count - 1) } : p
+      )
+    );
     showToast('Removed from playlist');
+    api.removeTrackFromPlaylist(playlistId, videoId).catch(() => {
+      if (prevTracks) {
+        setDetailView((prev) => (prev ? { ...prev, tracks: prevTracks } : prev));
+      }
+      setUserPlaylists((prev) =>
+        prev.map((p) => (p.id === playlistId ? { ...p, track_count: p.track_count + 1 } : p))
+      );
+      showToast("Couldn't remove from playlist");
+    });
   };
 
   const handleDeleteUserPlaylist = async (playlistId: string) => {
@@ -879,17 +913,45 @@ export function App() {
     showToast(`Added "${track.title}" to queue`);
   };
 
-  const handleToggleFollowArtist = async (artistName: string, thumbnail = '') => {
+  const handleToggleFollowArtist = (artistName: string, thumbnail = '') => {
     const primary = artistName.split(',')[0].trim();
     if (!primary) return;
-    if (favoriteArtistNames.has(primary.toLowerCase())) {
-      await api.removeArtist(primary);
+    const key = primary.toLowerCase();
+    const wasFollowed = favoriteArtistNames.has(key);
+    const prevArtists = artists;
+
+    if (wasFollowed) {
+      setArtists((prev) =>
+        prev.map((a) => (a.name.toLowerCase() === key ? { ...a, is_favorite: false } : a))
+      );
       showToast(`Unfollowed ${primary}`);
+      api.removeArtist(primary).catch(() => {
+        setArtists(prevArtists);
+        showToast(`Couldn't unfollow ${primary}`);
+      });
     } else {
-      await api.addArtist(primary, thumbnail);
+      setArtists((prev) => {
+        const exists = prev.some((a) => a.name.toLowerCase() === key);
+        if (exists) {
+          return prev.map((a) =>
+            a.name.toLowerCase() === key
+              ? { ...a, is_favorite: true, thumbnail: a.thumbnail || thumbnail }
+              : a
+          );
+        }
+        return [{ name: primary, thumbnail, is_favorite: true }, ...prev];
+      });
       showToast(`Following ${primary}`);
+      api
+        .addArtist(primary, thumbnail)
+        .then((saved) => {
+          setArtists((prev) => prev.map((a) => (a.name.toLowerCase() === key ? saved : a)));
+        })
+        .catch(() => {
+          setArtists(prevArtists);
+          showToast(`Couldn't follow ${primary}`);
+        });
     }
-    refreshLibrary();
   };
 
   const handleAddFavoriteArtist = async (e: React.FormEvent) => {
