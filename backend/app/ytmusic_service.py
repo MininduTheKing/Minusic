@@ -19,7 +19,8 @@ _ytm = YTMusic()
 # In-memory caches
 _STREAM_CACHE: dict[str, dict[str, Any]] = {}
 _STREAM_TTL_SECONDS = 3 * 3600  # 3 hours
-_STREAM_LOCK = threading.Lock()
+_MAX_CONCURRENT = max(1, int(os.getenv("MINUSIC_MAX_CONCURRENT_EXTRACTIONS", "1")))
+_STREAM_LOCK = threading.Semaphore(_MAX_CONCURRENT)
 
 _RADIO_CACHE: dict[str, dict[str, Any]] = {}
 _RADIO_TTL_SECONDS = 900  # 15 minutes

@@ -1,0 +1,31 @@
+services:
+  minusic-api:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - PORT=8000
+      - DENO_V8_FLAGS=--max-old-space-size=512
+      - MINUSIC_MAX_CONCURRENT_EXTRACTIONS=4
+    volumes:
+      - ./data:/app/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - MINUSIC_DOMAIN=${MINUSIC_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - minusic-api
+
+volumes:
+  caddy_data:
+  caddy_config:
