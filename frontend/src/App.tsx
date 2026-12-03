@@ -974,7 +974,7 @@ export function App() {
   }
 
   return (
-    <div className="flex h-dvh w-screen flex-col bg-[#121413] text-[#E6EDE3] overflow-hidden">
+    <div className="flex h-dvh w-full flex-col bg-[#121413] text-[#E6EDE3] overflow-hidden">
       {/* Hidden HTML5 Audio Engine */}
       <audio
         ref={audioRef}
@@ -1050,7 +1050,7 @@ export function App() {
         />
 
         {/* Scrollable Content */}
-        <main className="flex-1 overflow-y-auto bg-[#121413] px-5 pt-5 pb-32 md:pb-28 md:px-8">
+        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-y-contain bg-[#121413] px-4 sm:px-5 pt-5 pb-36 md:pb-28 md:px-8">
           {/* Top Navigation Bar (Spotify-style Back/Forward + Quick Search) */}
           <div className="mb-5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
@@ -1758,35 +1758,35 @@ export function App() {
       />
 
       {/* Mobile Floating Separate Nav Buttons */}
-      <nav className="flex md:hidden fixed bottom-3 inset-x-0 z-30 items-center justify-center gap-3 px-4 pointer-events-none">
+      <nav className="flex md:hidden fixed bottom-3 inset-x-0 z-30 items-center justify-center gap-2 px-3 pointer-events-none">
         <button
           type="button"
           onClick={() => navigate({ type: 'home' })}
-          className={`pointer-events-auto flex items-center gap-2 rounded-full border px-4 py-2.5 text-[12px] font-medium backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.55)] active:scale-95 transition-all ${
+          className={`pointer-events-auto flex items-center gap-1.5 rounded-full border px-3 py-2 text-[11px] sm:text-[12px] font-medium backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.55)] active:scale-95 transition-all ${
             activeView.type === 'home'
               ? 'border-[#8FB59E]/50 bg-[#1A1D1B]/90 text-[#8FB59E]'
               : 'border-[#E6EDE3]/10 bg-[#0B0D0C]/70 text-[#A3ACA5]'
           }`}
         >
-          <Home size={17} strokeWidth={1.5} />
+          <Home size={15} strokeWidth={1.5} />
           <span>Home</span>
         </button>
         <button
           type="button"
           onClick={() => navigate({ type: 'search' })}
-          className={`pointer-events-auto flex items-center gap-2 rounded-full border px-4 py-2.5 text-[12px] font-medium backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.55)] active:scale-95 transition-all ${
+          className={`pointer-events-auto flex items-center gap-1.5 rounded-full border px-3 py-2 text-[11px] sm:text-[12px] font-medium backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.55)] active:scale-95 transition-all ${
             activeView.type === 'search'
               ? 'border-[#8FB59E]/50 bg-[#1A1D1B]/90 text-[#8FB59E]'
               : 'border-[#E6EDE3]/10 bg-[#0B0D0C]/70 text-[#A3ACA5]'
           }`}
         >
-          <SearchIcon size={17} strokeWidth={1.5} />
+          <SearchIcon size={15} strokeWidth={1.5} />
           <span>Search</span>
         </button>
         <button
           type="button"
           onClick={() => navigate({ type: 'library' })}
-          className={`pointer-events-auto flex items-center gap-2 rounded-full border px-4 py-2.5 text-[12px] font-medium backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.55)] active:scale-95 transition-all ${
+          className={`pointer-events-auto flex items-center gap-1.5 rounded-full border px-3 py-2 text-[11px] sm:text-[12px] font-medium backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.55)] active:scale-95 transition-all ${
             activeView.type === 'library' ||
             activeView.type === 'likes' ||
             activeView.type === 'user-playlist'
@@ -1794,19 +1794,19 @@ export function App() {
               : 'border-[#E6EDE3]/10 bg-[#0B0D0C]/70 text-[#A3ACA5]'
           }`}
         >
-          <Library size={17} strokeWidth={1.5} />
+          <Library size={15} strokeWidth={1.5} />
           <span>Library</span>
         </button>
         <button
           type="button"
           onClick={() => navigate({ type: 'stats' })}
-          className={`pointer-events-auto flex items-center gap-2 rounded-full border px-4 py-2.5 text-[12px] font-medium backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.55)] active:scale-95 transition-all ${
+          className={`pointer-events-auto flex items-center gap-1.5 rounded-full border px-3 py-2 text-[11px] sm:text-[12px] font-medium backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.55)] active:scale-95 transition-all ${
             activeView.type === 'stats'
               ? 'border-[#8FB59E]/50 bg-[#1A1D1B]/90 text-[#8FB59E]'
               : 'border-[#E6EDE3]/10 bg-[#0B0D0C]/70 text-[#A3ACA5]'
           }`}
         >
-          <BarChart3 size={17} strokeWidth={1.5} />
+          <BarChart3 size={15} strokeWidth={1.5} />
           <span>Stats</span>
         </button>
       </nav>

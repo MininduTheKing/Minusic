@@ -152,28 +152,28 @@ export function StatsView({
     stats.time_of_day.buckets.night;
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="w-full max-w-full overflow-x-hidden space-y-6 pb-8">
       {/* Header & Timeframe Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
         <div>
           <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#8FB59E]">
             YOUR WRAPPED · ANYTIME
           </p>
           <h1
-            className="text-3xl sm:text-4xl font-semibold tracking-tight text-[#E6EDE3]"
+            className="text-2xl sm:text-4xl font-semibold tracking-tight text-[#E6EDE3]"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             Listening Stats
           </h1>
         </div>
 
-        <div className="flex items-center gap-1 rounded-full border border-[#2C312E] bg-[#1A1D1B] p-1">
+        <div className="flex flex-wrap items-center gap-1 rounded-2xl sm:rounded-full border border-[#2C312E] bg-[#1A1D1B] p-1 self-start sm:self-auto">
           {PERIOD_LABELS.map((p) => (
             <button
               key={p.id}
               type="button"
               onClick={() => setPeriod(p.id)}
-              className={`rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-colors ${
+              className={`rounded-full px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-[12px] font-medium transition-colors ${
                 period === p.id
                   ? 'bg-[#8FB59E] text-[#0B0D0C]'
                   : 'text-[#A3ACA5] hover:text-[#E6EDE3]'
@@ -259,18 +259,18 @@ export function StatsView({
                 <img
                   src={topArtist.thumbnail}
                   alt={topArtist.artist}
-                  className="h-20 w-20 shrink-0 rounded-full object-cover ring-2 ring-[#8FB59E]/40"
+                  className="h-16 w-16 sm:h-20 sm:w-20 shrink-0 rounded-full object-cover ring-2 ring-[#8FB59E]/40"
                 />
               ) : (
-                <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[#242825] text-[#8FB59E]">
-                  <UserCheck size={28} />
+                <div className="flex h-16 w-16 sm:h-20 sm:w-20 shrink-0 items-center justify-center rounded-full bg-[#242825] text-[#8FB59E]">
+                  <UserCheck size={24} />
                 </div>
               )}
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8FB59E]">
                   #1 Top Artist
                 </span>
-                <p className="mt-0.5 truncate text-2xl font-semibold text-[#E6EDE3] group-hover:text-[#8FB59E] transition-colors">
+                <p className="mt-0.5 truncate text-xl sm:text-2xl font-semibold text-[#E6EDE3] group-hover:text-[#8FB59E] transition-colors">
                   {topArtist.artist}
                 </p>
                 <p className="mt-1 text-[13px] text-[#A3ACA5]">
@@ -291,7 +291,7 @@ export function StatsView({
               onClick={() => onPlayTrack(topSong, stats.top_tracks)}
               className="group flex items-center gap-4 rounded-2xl border border-[#2C312E] bg-gradient-to-br from-[#232724] to-[#1A1D1B] p-5 text-left hover:border-[#8FB59E]/50 transition-all"
             >
-              <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl">
+              <div className="relative h-16 w-16 sm:h-20 sm:w-20 shrink-0 overflow-hidden rounded-xl">
                 <TrackArt
                   videoId={topSong.video_id}
                   src={topSong.thumbnail}
@@ -301,11 +301,11 @@ export function StatsView({
                   <Play size={24} fill="currentColor" className="text-[#8FB59E]" />
                 </div>
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8FB59E]">
                   #1 Top Song
                 </span>
-                <p className="mt-0.5 truncate text-2xl font-semibold text-[#E6EDE3] group-hover:text-[#8FB59E] transition-colors">
+                <p className="mt-0.5 truncate text-xl sm:text-2xl font-semibold text-[#E6EDE3] group-hover:text-[#8FB59E] transition-colors">
                   {topSong.title}
                 </p>
                 <p className="mt-1 truncate text-[13px] text-[#A3ACA5]">{topSong.artist}</p>

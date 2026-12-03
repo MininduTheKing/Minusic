@@ -310,9 +310,9 @@ export function AdminDashboard() {
   }
 
   return (
-    <div className="min-h-dvh bg-[#0B0D0C] text-[#E6EDE3]">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-[#0B0D0C] text-[#E6EDE3]">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 border-b border-[#2C312E] bg-[#121413]/95 backdrop-blur-md">
+      <header className="shrink-0 z-30 border-b border-[#2C312E] bg-[#121413]/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-3.5">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#8FB59E]/15 text-[#8FB59E]">
@@ -393,7 +393,8 @@ export function AdminDashboard() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-5 py-6">
+      <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-y-contain">
+        <div className="mx-auto max-w-7xl px-4 sm:px-5 py-6">
         {errorMsg && (
           <div className="mb-5 rounded-xl border border-[#C98A82]/30 bg-[#C98A82]/10 px-4 py-3 text-[13px] text-[#C98A82]">
             {errorMsg}
@@ -885,6 +886,7 @@ export function AdminDashboard() {
             </div>
           </div>
         )}
+        </div>
       </main>
 
       {/* USER DETAIL MODAL / DRAWER */}
