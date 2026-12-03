@@ -1533,6 +1533,7 @@ export function App() {
                     onTogglePlay={handleTogglePlay}
                     onToggleLike={handleToggleLike}
                     onOpenContextMenu={openContextMenu}
+                    onOpenArtist={(artistName) => navigate({ type: 'artist-profile', artistName })}
                   />
                 ) : searchFilter === 'artists' ? (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
@@ -1730,6 +1731,7 @@ export function App() {
                   onTogglePlay={handleTogglePlay}
                   onToggleLike={handleToggleLike}
                   onOpenContextMenu={openContextMenu}
+                  onOpenArtist={(artistName) => navigate({ type: 'artist-profile', artistName })}
                 />
               </div>
             )}
@@ -1840,6 +1842,7 @@ export function App() {
                       onTogglePlay={handleTogglePlay}
                       onToggleLike={handleToggleLike}
                       onOpenContextMenu={openContextMenu}
+                      onOpenArtist={(artistName) => navigate({ type: 'artist-profile', artistName })}
                       onRemoveFromPlaylist={
                         activeView.type === 'user-playlist'
                           ? (vid) => handleRemoveFromPlaylist(activeView.id, vid)

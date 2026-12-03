@@ -67,6 +67,10 @@ html, body, #root {
   -webkit-overflow-scrolling: touch;
 }
 
+button:not(:disabled) {
+  cursor: pointer;
+}
+
 /* Calm custom scrollbar */
 ::-webkit-scrollbar {
   width: 8px;

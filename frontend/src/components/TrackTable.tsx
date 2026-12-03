@@ -14,6 +14,7 @@ interface TrackTableProps {
   onToggleLike: (track: Track) => void;
   onOpenContextMenu: (track: Track, x: number, y: number, onRemove?: () => void) => void;
   onRemoveFromPlaylist?: (videoId: string) => void;
+  onOpenArtist?: (artistName: string) => void;
 }
 
 export function TrackTable({
@@ -26,6 +27,7 @@ export function TrackTable({
   onToggleLike,
   onOpenContextMenu,
   onRemoveFromPlaylist,
+  onOpenArtist,
 }: TrackTableProps) {
   const longPressRef = useRef<number | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
@@ -182,7 +184,28 @@ export function TrackTable({
 
               {/* Artist */}
               <div className="hidden sm:block truncate pr-3 text-[13px] text-[#A3ACA5]">
-                {track.artist}
+                {onOpenArtist ? (
+                  track.artist.split(',').map((part, aIdx, arr) => {
+                    const name = part.trim();
+                    return (
+                      <span key={`${name}-${aIdx}`}>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenArtist(name);
+                          }}
+                          className="cursor-pointer hover:underline hover:text-[#E6EDE3] transition-colors"
+                        >
+                          {name}
+                        </button>
+                        {aIdx < arr.length - 1 ? ', ' : ''}
+                      </span>
+                    );
+                  })
+                ) : (
+                  track.artist
+                )}
               </div>
 
               {/* Album */}

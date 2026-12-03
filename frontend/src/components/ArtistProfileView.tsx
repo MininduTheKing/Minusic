@@ -169,6 +169,7 @@ export function ArtistProfileView({
             onTogglePlay={onTogglePlay}
             onToggleLike={onToggleLike}
             onOpenContextMenu={onOpenContextMenu}
+            onOpenArtist={(name) => onOpenArtist('', name)}
           />
         </section>
       )}
