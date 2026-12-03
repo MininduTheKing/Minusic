@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Any
 import uuid
 
@@ -63,15 +64,33 @@ class _TursoCursor:
         return self._rows
 
 
+_TURSO_CLIENT_LOCK = threading.Lock()
+_TURSO_CLIENTS: dict[tuple[str, str], httpx.Client] = {}
+
+
+def _get_turso_client(pipeline_url: str, token: str) -> httpx.Client:
+    key = (pipeline_url, token)
+    client = _TURSO_CLIENTS.get(key)
+    if client is not None:
+        return client
+    with _TURSO_CLIENT_LOCK:
+        client = _TURSO_CLIENTS.get(key)
+        if client is None:
+            client = httpx.Client(
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                timeout=15.0,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+            _TURSO_CLIENTS[key] = client
+        return client
+
+
 class _TursoConnection:
     """Minimal sqlite3-compatible wrapper over Turso's /v2/pipeline HTTP API."""
 
     def __init__(self, pipeline_url: str, token: str) -> None:
         self._url = pipeline_url
-        self._client = httpx.Client(
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            timeout=15.0,
-        )
+        self._client = _get_turso_client(pipeline_url, token)
 
     def _run_batch(self, stmts: list[tuple[str, tuple[Any, ...]]]) -> list[_TursoCursor]:
         requests: list[dict[str, Any]] = [
@@ -112,7 +131,7 @@ class _TursoConnection:
         pass
 
     def close(self) -> None:
-        self._client.close()
+        pass
 
 
 def _now_iso() -> str:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import threading
 from typing import Any
 
 import anyio
@@ -31,6 +32,7 @@ async def lifespan(_app: FastAPI):
         timeout=30.0,
         limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
     )
+    threading.Thread(target=lambda: ytmusic_service.get_discover(), daemon=True).start()
     try:
         yield
     finally:
@@ -356,17 +358,28 @@ async def prefetch_audio(video_id: str) -> dict[str, bool]:
 
 @app.post("/api/prefetch-batch")
 async def prefetch_batch(payload: PrefetchBatchPayload) -> dict[str, int]:
-    """Warm up to 3 uncached tracks in the background without blocking user-clicked streams."""
+    """Warm up to 5 uncached tracks in parallel without blocking user-clicked streams."""
+    targets = [
+        vid
+        for vid in payload.video_ids[:5]
+        if vid and vid not in ytmusic_service._STREAM_CACHE
+    ]
+    if not targets:
+        return {"warmed": 0}
     warmed = 0
-    for vid in payload.video_ids[:3]:
-        if not vid or vid in ytmusic_service._STREAM_CACHE:
-            continue
+
+    async def _warm_one(vid: str) -> None:
+        nonlocal warmed
         try:
             res = await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, vid, False)
             if res:
                 warmed += 1
         except Exception:
-            continue
+            pass
+
+    async with anyio.create_task_group() as tg:
+        for vid in targets:
+            tg.start_soon(_warm_one, vid)
     return {"warmed": warmed}
 
 

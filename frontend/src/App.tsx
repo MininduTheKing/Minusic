@@ -372,28 +372,44 @@ export function App() {
       setDetailLoading(true);
       api
         .getPlaylistDetail(activeView.id)
-        .then(setDetailView)
+        .then((res) => {
+          setDetailView(res);
+          const ids = res.tracks.slice(0, 3).map((t) => t.video_id);
+          if (ids.length > 0) api.prefetchBatch(ids);
+        })
         .catch(() => setDetailView(null))
         .finally(() => setDetailLoading(false));
     } else if (activeView.type === 'ytm-playlist') {
       setDetailLoading(true);
       api
         .ytmPlaylist(activeView.browseId)
-        .then(setDetailView)
+        .then((res) => {
+          setDetailView(res);
+          const ids = res.tracks.slice(0, 3).map((t) => t.video_id);
+          if (ids.length > 0) api.prefetchBatch(ids);
+        })
         .catch(() => setDetailView(null))
         .finally(() => setDetailLoading(false));
     } else if (activeView.type === 'ytm-album') {
       setDetailLoading(true);
       api
         .ytmAlbum(activeView.browseId)
-        .then(setDetailView)
+        .then((res) => {
+          setDetailView(res);
+          const ids = res.tracks.slice(0, 3).map((t) => t.video_id);
+          if (ids.length > 0) api.prefetchBatch(ids);
+        })
         .catch(() => setDetailView(null))
         .finally(() => setDetailLoading(false));
     } else if (activeView.type === 'artist-mix') {
       setDetailLoading(true);
       api
         .artistMix(activeView.artistName)
-        .then(setDetailView)
+        .then((res) => {
+          setDetailView(res);
+          const ids = res.tracks.slice(0, 3).map((t) => t.video_id);
+          if (ids.length > 0) api.prefetchBatch(ids);
+        })
         .catch(() => setDetailView(null))
         .finally(() => setDetailLoading(false));
     } else if (activeView.type === 'artist-profile') {
@@ -401,7 +417,11 @@ export function App() {
       setArtistProfileLoading(true);
       api
         .artistProfile({ browseId: activeView.browseId, name: activeView.artistName })
-        .then(setArtistProfileData)
+        .then((res) => {
+          setArtistProfileData(res);
+          const ids = res.top_songs.slice(0, 3).map((t) => t.video_id);
+          if (ids.length > 0) api.prefetchBatch(ids);
+        })
         .catch(() => setArtistProfileData(null))
         .finally(() => setArtistProfileLoading(false));
     } else {
@@ -714,20 +734,20 @@ export function App() {
   // Pre-warm top 2 recently played tracks in background after initial load
   useEffect(() => {
     if (!currentUser || recentHistory.length === 0) return;
-    const ids = recentHistory.slice(0, 2).map((t) => t.video_id);
+    const ids = recentHistory.slice(0, 3).map((t) => t.video_id);
     const timer = window.setTimeout(() => {
       api.prefetchBatch(ids);
-    }, 1500);
+    }, 800);
     return () => window.clearTimeout(timer);
   }, [currentUser, recentHistory]);
 
-  // Prefetch next track's stream URL 3.5s after current track is playing so it never contends with user clicks
+  // Prefetch next 2 tracks in queue 1.5s after playback starts for instant Next/Skip
   useEffect(() => {
     if (!isPlaying || queue.length === 0) return;
-    const nextId = queue[0].video_id;
+    const nextIds = queue.slice(0, 2).map((t) => t.video_id);
     const timer = window.setTimeout(() => {
-      api.prefetch(nextId);
-    }, 3500);
+      api.prefetchBatch(nextIds);
+    }, 1500);
     return () => window.clearTimeout(timer);
   }, [isPlaying, queue]);
 

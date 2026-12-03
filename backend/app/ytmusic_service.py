@@ -21,6 +21,8 @@ _STREAM_CACHE: dict[str, dict[str, Any]] = {}
 _STREAM_TTL_SECONDS = 3 * 3600  # 3 hours
 _MAX_CONCURRENT = max(1, int(os.getenv("MINUSIC_MAX_CONCURRENT_EXTRACTIONS", "1")))
 _STREAM_LOCK = threading.Semaphore(_MAX_CONCURRENT)
+_IN_FLIGHT_LOCK = threading.Lock()
+_IN_FLIGHT_EVENTS: dict[str, threading.Event] = {}
 
 _RADIO_CACHE: dict[str, dict[str, Any]] = {}
 _RADIO_TTL_SECONDS = 900  # 15 minutes
@@ -654,10 +656,32 @@ def resolve_audio_stream(video_id: str, blocking: bool = True) -> dict[str, Any]
     if cached and now < cached["expires_at"]:
         return cached
 
-    # Serialize yt-dlp + Deno solver calls so 512MB Render containers never OOM;
-    # background prefetch uses blocking=False so it never delays user-clicked streams.
+    # Deduplicate concurrent extractions for the same video_id
+    with _IN_FLIGHT_LOCK:
+        existing_ev = _IN_FLIGHT_EVENTS.get(video_id)
+        if existing_ev is None:
+            my_ev = threading.Event()
+            _IN_FLIGHT_EVENTS[video_id] = my_ev
+            is_owner = True
+        else:
+            my_ev = existing_ev
+            is_owner = False
+
+    if not is_owner:
+        if not blocking:
+            return None
+        my_ev.wait(timeout=15.0)
+        cached = _STREAM_CACHE.get(video_id)
+        if cached and time.time() < cached["expires_at"]:
+            return cached
+        # Fall through to own extraction if the previous attempt failed
+
     acquired = _STREAM_LOCK.acquire(blocking=blocking)
     if not acquired:
+        if is_owner:
+            with _IN_FLIGHT_LOCK:
+                _IN_FLIGHT_EVENTS.pop(video_id, None)
+            my_ev.set()
         return None
     try:
         now = time.time()
@@ -705,6 +729,10 @@ def resolve_audio_stream(video_id: str, blocking: bool = True) -> dict[str, Any]
         return entry
     finally:
         _STREAM_LOCK.release()
+        if is_owner:
+            with _IN_FLIGHT_LOCK:
+                _IN_FLIGHT_EVENTS.pop(video_id, None)
+            my_ev.set()
 
 
 def get_artist_thumbnail(artist_name: str) -> str:

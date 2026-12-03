@@ -6,8 +6,8 @@ services:
       - .env
     environment:
       - PORT=8000
-      - DENO_V8_FLAGS=--max-old-space-size=512
-      - MINUSIC_MAX_CONCURRENT_EXTRACTIONS=4
+      - DENO_V8_FLAGS=--max-old-space-size=256
+      - MINUSIC_MAX_CONCURRENT_EXTRACTIONS=${MINUSIC_MAX_CONCURRENT_EXTRACTIONS:-2}
     volumes:
       - ./data:/app/data
 
