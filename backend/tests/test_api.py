@@ -219,18 +219,46 @@ def test_user_listening_stats():
             "title": "Dawn Chorus",
             "artist": "Thom Yorke",
             "album": "ANIMA",
-            "duration": "5:23",
+            "duration": "6:00",
         }
         t2 = {
             "video_id": "s2",
             "title": "Nude",
             "artist": "Radiohead",
             "album": "In Rainbows",
-            "duration": "4:15",
+            "duration": "4:00",
         }
-        client.post("/api/library/history", json=t1, headers=headers)
-        client.post("/api/library/history", json=t1, headers=headers)
-        client.post("/api/library/history", json=t2, headers=headers)
+        h1 = client.post("/api/library/history", json=t1, headers=headers).json()
+        assert h1["id"] > 0
+        # User played only 2 minutes (120s) of a 6-minute song
+        assert (
+            client.patch(
+                f"/api/library/history/{h1['id']}",
+                json={"played_seconds": 120},
+                headers=headers,
+            ).status_code
+            == 200
+        )
+
+        h2 = client.post("/api/library/history", json=t1, headers=headers).json()
+        assert (
+            client.patch(
+                f"/api/library/history/{h2['id']}",
+                json={"played_seconds": 60},
+                headers=headers,
+            ).status_code
+            == 200
+        )
+
+        h3 = client.post("/api/library/history", json=t2, headers=headers).json()
+        assert (
+            client.patch(
+                f"/api/library/history/{h3['id']}",
+                json={"played_seconds": 180},
+                headers=headers,
+            ).status_code
+            == 200
+        )
 
         stats_res = client.get("/api/library/stats", params={"period": "all"}, headers=headers)
         assert stats_res.status_code == 200
@@ -238,7 +266,8 @@ def test_user_listening_stats():
         assert data["summary"]["total_plays"] == 3
         assert data["summary"]["unique_tracks"] == 2
         assert data["summary"]["unique_artists"] == 2
-        assert data["summary"]["total_minutes"] == 15
+        # 120s + 60s + 180s = 360s = 6 minutes (NOT 6+6+4 = 16 minutes)
+        assert data["summary"]["total_minutes"] == 6
         assert data["summary"]["longest_streak_days"] >= 1
         assert data["top_tracks"][0]["video_id"] == "s1"
         assert data["top_tracks"][0]["plays"] == 2

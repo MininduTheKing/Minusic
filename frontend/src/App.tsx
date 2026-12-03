@@ -151,6 +151,19 @@ export function App() {
   }, []);
   const pendingResumeTimeRef = useRef<number>(savedSession?.currentTime || 0);
   const unshuffledQueueRef = useRef<Track[] | null>(null);
+  const activePlayRef = useRef<{
+    videoId: string;
+    historyId: number | null;
+    playedSeconds: number;
+    lastTickMs: number | null;
+    lastFlushedSeconds: number;
+  }>({
+    videoId: '',
+    historyId: null,
+    playedSeconds: 0,
+    lastTickMs: null,
+    lastFlushedSeconds: 0,
+  });
 
   const [currentTrack, setCurrentTrack] = useState<Track | null>(savedSession?.track || null);
   const [queue, setQueue] = useState<Track[]>(savedSession?.queue || []);
@@ -372,6 +385,26 @@ export function App() {
     }
   }, [activeView]);
 
+  const flushPlayProgress = useCallback((keepalive = false) => {
+    const p = activePlayRef.current;
+    if (p.lastTickMs !== null) {
+      const elapsed = Math.min(5, Math.max(0, (Date.now() - p.lastTickMs) / 1000));
+      p.playedSeconds += elapsed;
+      p.lastTickMs = Date.now();
+    }
+    const rounded = Math.floor(p.playedSeconds);
+    if (p.historyId && rounded > p.lastFlushedSeconds) {
+      p.lastFlushedSeconds = rounded;
+      api.updateHistoryProgress(p.historyId, rounded, keepalive).catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPageHide = () => flushPlayProgress(true);
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, [flushPlayProgress]);
+
   // Play a specific track
   const startTrack = useCallback(
     async (
@@ -379,6 +412,15 @@ export function App() {
       contextList?: Track[],
       options?: { preserveQueue?: boolean; shuffleOverride?: boolean }
     ) => {
+      flushPlayProgress();
+      activePlayRef.current = {
+        videoId: track.video_id,
+        historyId: null,
+        playedSeconds: 0,
+        lastTickMs: null,
+        lastFlushedSeconds: 0,
+      };
+
       const preserveQueue = options?.preserveQueue ?? false;
       const isShuffled = options?.shuffleOverride ?? shuffle;
 
@@ -408,7 +450,12 @@ export function App() {
 
       api
         .recordHistory(track)
-        .then(() => api.getHistory().then((r) => setRecentHistory(r.tracks)).catch(() => {}))
+        .then((res) => {
+          if (res?.id && activePlayRef.current.videoId === track.video_id) {
+            activePlayRef.current.historyId = res.id;
+          }
+          api.getHistory().then((r) => setRecentHistory(r.tracks)).catch(() => {});
+        })
         .catch(() => {});
 
       const hasContext = Boolean(contextList && contextList.length > 0);
@@ -444,7 +491,7 @@ export function App() {
         // Non-fatal
       }
     },
-    [currentTrack, muted, volume, playbackRate, shuffle]
+    [currentTrack, muted, volume, playbackRate, shuffle, flushPlayProgress]
   );
 
   const handleTogglePlay = useCallback(() => {
@@ -932,7 +979,19 @@ export function App() {
       <audio
         ref={audioRef}
         onTimeUpdate={() => {
-          if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
+          if (audioRef.current) {
+            setCurrentTime(audioRef.current.currentTime);
+            const p = activePlayRef.current;
+            if (!audioRef.current.paused && p.lastTickMs !== null) {
+              const now = Date.now();
+              const elapsed = Math.min(2, Math.max(0, (now - p.lastTickMs) / 1000));
+              p.playedSeconds += elapsed;
+              p.lastTickMs = now;
+              if (p.historyId && Math.floor(p.playedSeconds) - p.lastFlushedSeconds >= 10) {
+                flushPlayProgress();
+              }
+            }
+          }
         }}
         onLoadedMetadata={() => {
           if (audioRef.current) {
@@ -951,9 +1010,16 @@ export function App() {
         onPlay={() => {
           setIsPlaying(true);
           setIsAudioLoading(false);
+          activePlayRef.current.lastTickMs = Date.now();
         }}
-        onPause={() => setIsPlaying(false)}
+        onPause={() => {
+          setIsPlaying(false);
+          flushPlayProgress();
+          activePlayRef.current.lastTickMs = null;
+        }}
         onEnded={() => {
+          flushPlayProgress();
+          activePlayRef.current.lastTickMs = null;
           if (repeat && audioRef.current) {
             audioRef.current.currentTime = 0;
             audioRef.current.play().catch(() => {});

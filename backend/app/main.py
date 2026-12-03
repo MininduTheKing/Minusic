@@ -519,10 +519,24 @@ def get_history(user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
     return {"tracks": db.get_recent_history(user_id=user_id)}
 
 
+class HistoryProgressPayload(BaseModel):
+    played_seconds: int = Field(..., ge=0, le=86400)
+
+
 @app.post("/api/library/history")
-def post_history(track: TrackPayload, user_id: str = Depends(get_current_user_id)) -> dict[str, bool]:
-    db.record_history(track.model_dump(), user_id=user_id)
-    return {"recorded": True}
+def post_history(track: TrackPayload, user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
+    history_id = db.record_history(track.model_dump(), user_id=user_id)
+    return {"recorded": True, "id": history_id}
+
+
+@app.patch("/api/library/history/{history_id}")
+def patch_history_progress(
+    history_id: int,
+    payload: HistoryProgressPayload,
+    user_id: str = Depends(get_current_user_id),
+) -> dict[str, bool]:
+    updated = db.update_history_progress(history_id, payload.played_seconds, user_id=user_id)
+    return {"updated": updated}
 
 
 @app.get("/api/library/stats")

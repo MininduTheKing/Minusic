@@ -167,9 +167,15 @@ export const api = {
 
   getHistory: () => request<{ tracks: Track[] }>('/api/library/history'),
   recordHistory: (track: Track) =>
-    request<{ recorded: boolean }>('/api/library/history', {
+    request<{ recorded: boolean; id: number }>('/api/library/history', {
       method: 'POST',
       body: JSON.stringify(track),
+    }),
+  updateHistoryProgress: (historyId: number, played_seconds: number, keepalive = false) =>
+    request<{ updated: boolean }>(`/api/library/history/${historyId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ played_seconds }),
+      keepalive,
     }),
   getStats: (period: '7d' | '30d' | 'year' | 'all' = 'all') =>
     request<UserListeningStats>(`/api/library/stats?period=${encodeURIComponent(period)}`),

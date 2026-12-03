@@ -195,7 +195,8 @@ def init_db() -> None:
                 album TEXT DEFAULT '',
                 duration TEXT DEFAULT '',
                 thumbnail TEXT DEFAULT '',
-                played_at TEXT NOT NULL
+                played_at TEXT NOT NULL,
+                played_seconds INTEGER DEFAULT NULL
             );
             """
         )
@@ -279,6 +280,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE playlists ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default'")
         if not _column_exists(conn, "play_history", "user_id"):
             conn.execute("ALTER TABLE play_history ADD COLUMN user_id TEXT NOT NULL DEFAULT 'default'")
+        if not _column_exists(conn, "play_history", "played_seconds"):
+            conn.execute("ALTER TABLE play_history ADD COLUMN played_seconds INTEGER DEFAULT NULL")
         if not _column_exists(conn, "users", "email"):
             conn.execute("ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''")
         if not _column_exists(conn, "users", "google_sub"):
@@ -604,13 +607,14 @@ def remove_track_from_playlist(playlist_id: str, video_id: str, user_id: str = "
 # --- Play History ---
 
 
-def record_history(track: dict[str, Any], user_id: str = "default") -> None:
+def record_history(track: dict[str, Any], user_id: str = "default") -> int:
     now = _now_iso()
     with get_conn() as conn:
-        conn.execute(
+        row = conn.execute(
             """
-            INSERT INTO play_history (user_id, video_id, title, artist, album, duration, thumbnail, played_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO play_history (user_id, video_id, title, artist, album, duration, thumbnail, played_at, played_seconds)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+            RETURNING id
             """,
             (
                 user_id,
@@ -622,7 +626,25 @@ def record_history(track: dict[str, Any], user_id: str = "default") -> None:
                 track.get("thumbnail", ""),
                 now,
             ),
+        ).fetchone()
+        return int(row["id"]) if row else 0
+
+
+def update_history_progress(history_id: int, played_seconds: int, user_id: str = "default") -> bool:
+    clamped = max(0, min(int(played_seconds), 86400))
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE play_history
+            SET played_seconds = CASE
+                WHEN played_seconds IS NULL OR played_seconds < ? THEN ?
+                ELSE played_seconds
+            END
+            WHERE id = ? AND user_id = ?
+            """,
+            (clamped, clamped, history_id, user_id),
         )
+        return cur.rowcount > 0
 
 
 def get_recent_history(limit: int = 12, user_id: str = "default") -> list[dict[str, Any]]:
@@ -1171,7 +1193,7 @@ def get_user_listening_stats(user_id: str = "default", period: str = "all") -> d
         if cutoff:
             rows = conn.execute(
                 """
-                SELECT video_id, title, artist, album, duration, thumbnail, played_at
+                SELECT video_id, title, artist, album, duration, thumbnail, played_at, played_seconds
                 FROM play_history
                 WHERE user_id = ? AND played_at >= ?
                 ORDER BY played_at ASC
@@ -1181,7 +1203,7 @@ def get_user_listening_stats(user_id: str = "default", period: str = "all") -> d
         else:
             rows = conn.execute(
                 """
-                SELECT video_id, title, artist, album, duration, thumbnail, played_at
+                SELECT video_id, title, artist, album, duration, thumbnail, played_at, played_seconds
                 FROM play_history
                 WHERE user_id = ?
                 ORDER BY played_at ASC
@@ -1217,7 +1239,8 @@ def get_user_listening_stats(user_id: str = "default", period: str = "all") -> d
     period_artists: set[str] = set()
 
     for r in rows:
-        sec = _parse_duration_seconds(r["duration"])
+        played_sec = r["played_seconds"]
+        sec = int(played_sec) if played_sec is not None else _parse_duration_seconds(r["duration"])
         total_seconds += sec
         vid = r["video_id"]
         title = r["title"] or "Unknown Track"
