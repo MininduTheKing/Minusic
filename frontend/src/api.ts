@@ -118,7 +118,8 @@ export const api = {
       `/api/lyrics-search?title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`
     ),
 
-  streamUrl: (videoId: string) => `${API_BASE}/api/stream/${encodeURIComponent(videoId)}`,
+  streamUrl: (videoId: string, refresh = false) =>
+    `${API_BASE}/api/stream/${encodeURIComponent(videoId)}${refresh ? '?refresh=1' : ''}`,
 
   prefetch: (videoId: string) =>
     fetch(`${API_BASE}/api/prefetch/${encodeURIComponent(videoId)}`, { method: 'POST' }).catch(() => {}),

@@ -384,7 +384,13 @@ async def prefetch_batch(payload: PrefetchBatchPayload) -> dict[str, int]:
 
 
 @app.get("/api/stream/{video_id}")
-async def stream_audio(video_id: str, request: Request):
+async def stream_audio(
+    video_id: str,
+    request: Request,
+    refresh: int = Query(default=0),
+):
+    if refresh:
+        ytmusic_service._STREAM_CACHE.pop(video_id, None)
     try:
         stream_info = await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, video_id)
     except Exception as exc:
@@ -398,19 +404,32 @@ async def stream_audio(video_id: str, request: Request):
 
     client = _http_client or httpx.AsyncClient(follow_redirects=True, timeout=30.0)
     owns_client = _http_client is None
-    req = client.build_request("GET", stream_info["url"], headers=upstream_headers)
-    upstream_resp = await client.send(req, stream=True)
 
-    # If cached URL expired early (403/410), clear cache and retry once
-    if upstream_resp.status_code in (403, 410):
-        await upstream_resp.aclose()
-        ytmusic_service._STREAM_CACHE.pop(video_id, None)
-        stream_info = await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, video_id)
-        upstream_headers = dict(stream_info.get("http_headers") or {})
+    async def _open_upstream(info: dict[str, Any]):
+        hdrs = dict(info.get("http_headers") or {})
         if range_header:
-            upstream_headers["Range"] = range_header
-        req = client.build_request("GET", stream_info["url"], headers=upstream_headers)
-        upstream_resp = await client.send(req, stream=True)
+            hdrs["Range"] = range_header
+        req = client.build_request("GET", info["url"], headers=hdrs)
+        return await client.send(req, stream=True)
+
+    upstream_resp = None
+    try:
+        upstream_resp = await _open_upstream(stream_info)
+    except Exception:
+        upstream_resp = None
+
+    # If cached URL expired early or upstream dropped connection, clear cache and retry once
+    if upstream_resp is None or upstream_resp.status_code in (403, 410) or upstream_resp.status_code >= 500:
+        if upstream_resp is not None:
+            await upstream_resp.aclose()
+        ytmusic_service._STREAM_CACHE.pop(video_id, None)
+        try:
+            stream_info = await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, video_id)
+            upstream_resp = await _open_upstream(stream_info)
+        except Exception as exc:
+            if owns_client:
+                await client.aclose()
+            raise HTTPException(status_code=502, detail=f"Audio upstream error: {exc}") from exc
 
     if upstream_resp.status_code >= 400:
         await upstream_resp.aclose()

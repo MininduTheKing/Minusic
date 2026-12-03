@@ -155,6 +155,8 @@ export function App() {
   }, []);
   const pendingResumeTimeRef = useRef<number>(savedSession?.currentTime || 0);
   const restoredUserIdRef = useRef<string | null>(null);
+  const autoPlayPendingRef = useRef(false);
+  const trackRetryRef = useRef<{ videoId: string; attempts: number }>({ videoId: '', attempts: 0 });
   const unshuffledQueueRef = useRef<Track[] | null>(null);
   const activePlayRef = useRef<{
     videoId: string;
@@ -493,6 +495,8 @@ export function App() {
       setCurrentTrack(track);
       setIsAudioLoading(true);
       setIsPlaying(true);
+      autoPlayPendingRef.current = true;
+      trackRetryRef.current = { videoId: track.video_id, attempts: 0 };
       setCurrentTime(0);
       setDuration(0);
       pendingResumeTimeRef.current = 0;
@@ -506,7 +510,7 @@ export function App() {
         audio.volume = muted ? 0 : volume;
         audio.playbackRate = playbackRate;
         audio.play().catch(() => {
-          setIsPlaying(false);
+          // Keep autoPlayPendingRef = true so onCanPlay can start playback when ready
         });
       }
 
@@ -572,8 +576,10 @@ export function App() {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
     if (audio.paused) {
+      autoPlayPendingRef.current = true;
       audio.play().then(() => setIsPlaying(true)).catch(() => {});
     } else {
+      autoPlayPendingRef.current = false;
       audio.pause();
       setIsPlaying(false);
     }
@@ -1114,6 +1120,8 @@ export function App() {
       {/* Hidden HTML5 Audio Engine */}
       <audio
         ref={audioRef}
+        preload="auto"
+        playsInline
         onTimeUpdate={() => {
           if (audioRef.current) {
             setCurrentTime(audioRef.current.currentTime);
@@ -1139,8 +1147,14 @@ export function App() {
           }
         }}
         onWaiting={() => setIsAudioLoading(true)}
-        onCanPlay={() => setIsAudioLoading(false)}
+        onCanPlay={() => {
+          setIsAudioLoading(false);
+          if (autoPlayPendingRef.current && audioRef.current?.paused) {
+            audioRef.current.play().catch(() => {});
+          }
+        }}
         onPlay={() => {
+          autoPlayPendingRef.current = false;
           setIsPlaying(true);
           setIsAudioLoading(false);
           const p = activePlayRef.current;
@@ -1196,11 +1210,29 @@ export function App() {
           }
         }}
         onError={() => {
-          const wasPlaying = isPlaying;
+          const audio = audioRef.current;
+          if (
+            currentTrack &&
+            trackRetryRef.current.videoId === currentTrack.video_id &&
+            trackRetryRef.current.attempts === 0 &&
+            audio
+          ) {
+            trackRetryRef.current.attempts = 1;
+            autoPlayPendingRef.current = true;
+            setIsAudioLoading(true);
+            audio.src = api.streamUrl(currentTrack.video_id, true);
+            audio.play().catch(() => {});
+            return;
+          }
+          const shouldContinue = autoPlayPendingRef.current || isPlaying;
           setIsAudioLoading(false);
           setIsPlaying(false);
-          if (wasPlaying) {
-            setErrorMsg("Couldn't play this track. Skipping or try another.");
+          autoPlayPendingRef.current = false;
+          if (shouldContinue && queue.length > 0) {
+            showToast("Couldn't load track — skipping to next");
+            handleNext();
+          } else if (shouldContinue) {
+            setErrorMsg("Couldn't play this track. Try another.");
           }
         }}
       />
