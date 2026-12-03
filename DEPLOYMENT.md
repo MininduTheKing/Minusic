@@ -4,40 +4,35 @@ Deploy Minusic for **\$0** so you, your girlfriend, and family/friends can open 
 
 ---
 
-## Option 1: Oracle Cloud Always Free (Recommended — 4 OCPU, 24 GB RAM, Never Sleeps)
+## Option 1: Azure for Students (Recommended — \$100/yr Credit, Renews Annually, No Card)
 
-> **Why Oracle Cloud:** 40× more CPU and 48× more RAM than Render Free, zero 30s cold starts, and supports multiple users resolving new songs simultaneously in ~1–2s. *(Requires a card for identity verification; Always Free resources are \$0.)*
+> **Why Azure for Students:** Uses your university email with no credit card required, gives **1–2 full vCPUs & 2 GB RAM** (10× faster than Render Free), never sleeps, and runs multiple users smoothly.
 
-### Step 1: Create the Always Free ARM VM
-1. Sign up at [cloud.oracle.com](https://cloud.oracle.com) (pick a Home Region like **Singapore**).
-2. Go to **Compute → Instances → Create Instance**:
-   - **Image:** `Ubuntu 24.04` (or `22.04`)
-   - **Shape:** Click **Change Shape → Ampere → `VM.Standard.A1.Flex`** → set **2–4 OCPUs** and **12–24 GB RAM** (all within Always Free!).
-   - **SSH Keys:** Download the private `.key` file.
-3. Under **Networking → Virtual Cloud Network → Subnet → Security Lists**, add **Ingress Rules** for:
-   - TCP Port **`80`** (Source `0.0.0.0/0`)
-   - TCP Port **`443`** (Source `0.0.0.0/0`)
+### Step 1: Create the Ubuntu VM on Azure
+1. Sign up at [azure.microsoft.com/free/students](https://azure.microsoft.com/free/students) using your university email.
+2. In the Azure Portal, click **Create a resource → Virtual Machine**:
+   - **Region:** `Southeast Asia` (Singapore) or `South India` / `Central India`
+   - **Image:** `Ubuntu Server 24.04 LTS - x64 Gen2`
+   - **Size:** `Standard_B1ms` (1 vCPU, 2 GB RAM) or `Standard_B2ts_v2` (fits comfortably within \$100/yr)
+   - **Authentication:** SSH public key (download the `.pem` key)
+   - **Public inbound ports:** Select **Allow selected ports** → check **`SSH (22)`**, **`HTTP (80)`**, and **`HTTPS (443)`**
+3. Click **Review + create → Create**, then copy the VM's **Public IPv4 address**.
 
 ### Step 2: Free HTTPS Domain (DuckDNS)
 Because Vercel runs on `https://`, your backend also needs `https://`:
 1. Go to [duckdns.org](https://www.duckdns.org), sign in, and create a free subdomain (e.g. `minusic-api.duckdns.org`).
-2. Paste your Oracle VM's **Public IPv4** and click **Update IP**.
+2. Paste your Azure VM's **Public IPv4** and click **Update IP**.
 
 ### Step 3: Install Docker & Launch Minusic on the VM
-SSH into your Oracle VM (`ssh -i your-key.key ubuntu@<VM-PUBLIC-IP>`) and run:
+SSH into your Azure VM (`ssh -i your-key.pem azureuser@<VM-PUBLIC-IP>`) and run:
 
 ```bash
-# 1. Open Ubuntu firewall ports 80 & 443
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
-sudo netfilter-persistent save || true
-
-# 2. Install Docker & Docker Compose
+# 1. Install Docker & Docker Compose
 curl -fsSL https://get.docker.com | sh
 sudo usermod -aG docker $USER
 newgrp docker
 
-# 3. Clone your repo & configure backend/.env
+# 2. Clone your repo & configure backend/.env
 git clone https://github.com/MininduTheKing/Minusic.git
 cd Minusic/backend
 cp .env.example .env
@@ -60,14 +55,22 @@ Then start it (Caddy automatically provisions free Let's Encrypt HTTPS!):
 docker compose --env-file .env up -d --build
 ```
 
-### Step 4: Point Vercel to Your Oracle Backend
+### Step 4: Point Vercel to Your Azure Backend
 1. In **Vercel → Project Settings → Environment Variables**, update `VITE_API_BASE_URL` to:
    `https://minusic-api.duckdns.org`
 2. Trigger a **Redeploy** on Vercel. Done!
 
 ---
 
-## Option 2: Render Free Web Service (No Card Required — 0.1 CPU, 512 MB RAM)
+## Option 2: Oracle Cloud Always Free (4 OCPU, 24 GB RAM, \$0 Forever)
+
+1. Sign up at [cloud.oracle.com](https://cloud.oracle.com) (card required for verification).
+2. Create an `Ubuntu 24.04` **`VM.Standard.A1.Flex`** instance (2–4 OCPUs, 12–24 GB RAM).
+3. Open TCP ports `80` and `443` in both the VCN Security List and `iptables`, then run the same **DuckDNS + `docker compose`** steps above.
+
+---
+
+## Option 3: Render Free Web Service (No Card, 0.1 CPU, 512 MB RAM)
 
 1. On [render.com](https://render.com), click **New → Web Service**, connect your repo:
    - **Root Directory:** `backend`
@@ -77,7 +80,7 @@ docker compose --env-file .env up -d --build
 
 ---
 
-## Frontend PWA (Vercel — \$0)
+## Frontend PWA (Vercel — \$0 Forever)
 1. Import the repo on [vercel.com](https://vercel.com) with **Root Directory:** `frontend`, **Framework Preset:** `Vite`.
 2. Set `VITE_API_BASE_URL` to your backend HTTPS URL.
 3. Add your `https://...vercel.app` URL to **Google Cloud Console → Authorized JavaScript origins**.
