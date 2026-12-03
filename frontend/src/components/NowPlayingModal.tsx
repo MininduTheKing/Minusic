@@ -107,14 +107,19 @@ export function NowPlayingModal({
   const modalRef = useRef<HTMLDivElement | null>(null);
   const swipeStartY = useRef<number | null>(null);
   const swipeOffsetRef = useRef(0);
-  const [swipeOffset, setSwipeOffset] = useState(0);
+  const dismissedBySwipeRef = useRef(false);
 
   useEffect(() => {
+    const el = modalRef.current;
     if (open && track) {
+      dismissedBySwipeRef.current = false;
+      if (el) {
+        el.style.transition = '';
+        el.style.transform = '';
+      }
       setVisible(true);
       setClosing(false);
       setEntered(false);
-      setSwipeOffset(0);
       const t = setTimeout(() => setEntered(true), 270);
       return () => clearTimeout(t);
     } else if (visible) {
@@ -123,8 +128,12 @@ export function NowPlayingModal({
       const t = setTimeout(() => {
         setVisible(false);
         setClosing(false);
-        setSwipeOffset(0);
-      }, 200);
+        dismissedBySwipeRef.current = false;
+        if (el) {
+          el.style.transition = '';
+          el.style.transform = '';
+        }
+      }, 210);
       return () => clearTimeout(t);
     }
   }, [open, track, visible]);
@@ -149,6 +158,7 @@ export function NowPlayingModal({
       if (mobileSection !== 'player' && (lyricsContainerRef.current?.scrollTop ?? 0) > 2) return;
       swipeStartY.current = e.touches[0]?.clientY ?? null;
       swipeOffsetRef.current = 0;
+      el.style.transition = 'none';
     };
 
     const onTouchMove = (e: TouchEvent) => {
@@ -157,19 +167,23 @@ export function NowPlayingModal({
       if (dy > 4) {
         if (e.cancelable) e.preventDefault();
         swipeOffsetRef.current = dy;
-        setSwipeOffset(dy);
+        el.style.transform = `translate3d(0, ${dy}px, 0)`;
       }
     };
 
     const onTouchEnd = () => {
       if (swipeStartY.current === null) return;
-      if (swipeOffsetRef.current > 80) {
-        onClose();
-      } else {
-        setSwipeOffset(0);
-      }
+      const finalDy = swipeOffsetRef.current;
       swipeStartY.current = null;
       swipeOffsetRef.current = 0;
+      el.style.transition = 'transform 200ms cubic-bezier(.2, .7, .2, 1)';
+      if (finalDy > 80) {
+        dismissedBySwipeRef.current = true;
+        el.style.transform = 'translate3d(0, 100%, 0)';
+        onClose();
+      } else {
+        el.style.transform = 'translate3d(0, 0, 0)';
+      }
     };
 
     el.addEventListener('touchstart', onTouchStart, { passive: true });
@@ -365,15 +379,12 @@ export function NowPlayingModal({
   return (
     <div
       ref={modalRef}
-      style={swipeOffset > 0 ? { transform: `translateY(${swipeOffset}px)` } : undefined}
-      className={`fixed inset-0 z-50 flex flex-col bg-[#0B0D0C] text-[#E6EDE3] overflow-hidden overscroll-none ${
-        swipeOffset === 0 ? 'transition-transform duration-150' : ''
-      } ${
+      className={`fixed inset-0 z-50 flex flex-col bg-[#0B0D0C] text-[#E6EDE3] overflow-hidden overscroll-none will-change-transform ${
         mobileSection === 'player' ? 'touch-none md:touch-auto' : 'touch-pan-y'
       } ${
-        closing
+        closing && !dismissedBySwipeRef.current
           ? 'animate-sheet-down'
-          : !entered
+          : !closing && !entered
           ? 'animate-sheet-up md:animate-backdrop-in'
           : ''
       }`}

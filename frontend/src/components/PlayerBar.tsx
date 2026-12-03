@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import {
   Heart,
   ListMusic,
@@ -76,21 +77,96 @@ export function PlayerBar({
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const volPct = muted ? 0 : Math.round(volume * 100);
 
+  const swipeRef = useRef<{
+    startX: number;
+    startY: number;
+    dx: number;
+    swiping: boolean;
+    el: HTMLDivElement | null;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const handleBarTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.tagName === 'INPUT' || target?.closest('input')) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const el = e.currentTarget;
+    el.style.transition = 'none';
+    swipeRef.current = {
+      startX: touch.clientX,
+      startY: touch.clientY,
+      dx: 0,
+      swiping: false,
+      el,
+    };
+  };
+
+  const handleBarTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const s = swipeRef.current;
+    const touch = e.touches[0];
+    if (!s || !touch) return;
+    const dx = touch.clientX - s.startX;
+    const dy = touch.clientY - s.startY;
+    if (!s.swiping) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        s.swiping = true;
+      } else if (Math.abs(dy) > 12) {
+        swipeRef.current = null;
+        return;
+      } else {
+        return;
+      }
+    }
+    s.dx = dx;
+    const clamped = Math.max(-90, Math.min(90, dx * 0.65));
+    if (s.el) {
+      s.el.style.transform = `translate3d(${clamped}px, 0, 0)`;
+    }
+  };
+
+  const handleBarTouchEnd = () => {
+    const s = swipeRef.current;
+    swipeRef.current = null;
+    if (!s) return;
+    if (s.el) {
+      s.el.style.transition = 'transform 180ms cubic-bezier(.2, .7, .2, 1)';
+      s.el.style.transform = 'translate3d(0, 0, 0)';
+    }
+    if (s.swiping) {
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 150);
+      if (s.dx < -50) {
+        onNext();
+      } else if (s.dx > 50) {
+        onPrev();
+      }
+    }
+  };
+
   return (
     <>
       {/* MOBILE: Floating Frosted Mini-Player Pill (< md) */}
       {track && (
         <div className="md:hidden fixed bottom-[70px] inset-x-0 z-30 px-3 pointer-events-none">
           <div
+            onTouchStart={handleBarTouchStart}
+            onTouchMove={handleBarTouchMove}
+            onTouchEnd={handleBarTouchEnd}
+            onTouchCancel={handleBarTouchEnd}
             onContextMenu={(e) => {
               e.preventDefault();
               onOpenContextMenu(track, e.clientX, e.clientY);
             }}
-            className="pointer-events-auto relative overflow-hidden rounded-2xl border border-[#E6EDE3]/10 bg-[#0B0D0C]/68 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] flex items-center justify-between gap-2.5 px-2.5 py-2"
+            className="pointer-events-auto relative overflow-hidden rounded-2xl border border-[#E6EDE3]/10 bg-[#0B0D0C]/68 backdrop-blur-xl shadow-[0_12px_32px_rgba(0,0,0,0.6)] flex items-center justify-between gap-2.5 px-2.5 py-2 will-change-transform touch-pan-y"
           >
             <button
               type="button"
-              onClick={onExpand}
+              onClick={() => {
+                if (!suppressClickRef.current) onExpand();
+              }}
               className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
             >
               <TrackArt
@@ -145,7 +221,13 @@ export function PlayerBar({
       )}
 
       {/* TABLET & DESKTOP: Floating Frosted Player Bar (md+) */}
-      <footer className="hidden md:flex fixed bottom-3 right-3 md:left-[88px] z-30 h-[84px] bg-[#0B0D0C]/68 backdrop-blur-xl rounded-2xl border border-[#E6EDE3]/10 shadow-[0_12px_36px_rgba(0,0,0,0.6)] px-4 lg:px-6 items-center justify-between gap-2 lg:gap-4 select-none">
+      <footer
+        onTouchStart={(e) => handleBarTouchStart(e as unknown as React.TouchEvent<HTMLDivElement>)}
+        onTouchMove={(e) => handleBarTouchMove(e as unknown as React.TouchEvent<HTMLDivElement>)}
+        onTouchEnd={handleBarTouchEnd}
+        onTouchCancel={handleBarTouchEnd}
+        className="hidden md:flex fixed bottom-3 right-3 md:left-[88px] z-30 h-[84px] bg-[#0B0D0C]/68 backdrop-blur-xl rounded-2xl border border-[#E6EDE3]/10 shadow-[0_12px_36px_rgba(0,0,0,0.6)] px-4 lg:px-6 items-center justify-between gap-2 lg:gap-4 select-none will-change-transform"
+      >
         {/* Left: Current Track */}
         <div
           className="flex w-[180px] lg:w-[280px] min-w-0 items-center gap-2.5 lg:gap-3"
