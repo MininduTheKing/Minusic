@@ -41,6 +41,7 @@ interface PlayerBarProps {
   onToggleQueue: () => void;
   onToggleLyrics: () => void;
   onExpand: () => void;
+  onOpenArtist: (artistName: string) => void;
   onOpenContextMenu: (track: Track, x: number, y: number) => void;
 }
 
@@ -69,6 +70,7 @@ export function PlayerBar({
   onToggleQueue,
   onToggleLyrics,
   onExpand,
+  onOpenArtist,
   onOpenContextMenu,
 }: PlayerBarProps) {
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
@@ -179,7 +181,23 @@ export function PlayerBar({
                 >
                   {track.title}
                 </button>
-                <div className="truncate text-[12px] text-[#A3ACA5]">{track.artist}</div>
+                <div className="truncate text-[12px] text-[#A3ACA5]">
+                  {track.artist.split(',').map((part, idx, arr) => {
+                    const name = part.trim();
+                    return (
+                      <span key={`${name}-${idx}`}>
+                        <button
+                          type="button"
+                          onClick={() => onOpenArtist(name)}
+                          className="hover:underline hover:text-[#E6EDE3] transition-colors"
+                        >
+                          {name}
+                        </button>
+                        {idx < arr.length - 1 ? ', ' : ''}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
               <button
                 type="button"

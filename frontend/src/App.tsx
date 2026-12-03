@@ -1909,6 +1909,7 @@ export function App() {
         onToggleQueue={() => setDrawerMode((m) => (m === 'queue' ? null : 'queue'))}
         onToggleLyrics={() => setDrawerMode((m) => (m === 'lyrics' ? null : 'lyrics'))}
         onExpand={() => setNowPlayingOpen(true)}
+        onOpenArtist={(artistName) => navigate({ type: 'artist-profile', artistName })}
         onOpenContextMenu={openContextMenu}
       />
 
@@ -2039,6 +2040,10 @@ export function App() {
         onToggleFollowArtist={() =>
           currentTrack && handleToggleFollowArtist(currentTrack.artist, currentTrack.thumbnail || '')
         }
+        onOpenArtist={(artistName) => {
+          setNowPlayingOpen(false);
+          navigate({ type: 'artist-profile', artistName });
+        }}
         onTogglePlay={handleTogglePlay}
         onPrev={handlePrev}
         onNext={handleNext}

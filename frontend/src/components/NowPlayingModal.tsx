@@ -48,6 +48,7 @@ interface NowPlayingModalProps {
   onVolumeChange: (vol: number) => void;
   onToggleMute: () => void;
   onToggleFollowArtist: () => void;
+  onOpenArtist: (artistName: string) => void;
   onToggleShuffle: () => void;
   onToggleRepeat: () => void;
   onToggleLike: () => void;
@@ -85,6 +86,7 @@ export function NowPlayingModal({
   onVolumeChange,
   onToggleMute,
   onToggleFollowArtist,
+  onOpenArtist,
   onToggleShuffle,
   onToggleRepeat,
   onToggleLike,
@@ -280,9 +282,25 @@ export function NowPlayingModal({
     return (
       <div className="space-y-6">
         <div className="space-y-2 text-[13px]">
-          <div className="flex justify-between py-1 border-b border-[#2C312E]/60">
+          <div className="flex justify-between py-1 border-b border-[#2C312E]/60 gap-4">
             <span className="text-[#6F7872]">Artist</span>
-            <span className="text-[#E6EDE3] text-right">{track.artist}</span>
+            <span className="text-[#E6EDE3] text-right">
+              {track.artist.split(',').map((part, idx, arr) => {
+                const name = part.trim();
+                return (
+                  <span key={`${name}-${idx}`}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenArtist(name)}
+                      className="hover:underline hover:text-[#8FB59E] transition-colors"
+                    >
+                      {name}
+                    </button>
+                    {idx < arr.length - 1 ? ', ' : ''}
+                  </span>
+                );
+              })}
+            </span>
           </div>
           <div className="flex justify-between py-1 border-b border-[#2C312E]/60">
             <span className="text-[#6F7872]">Album</span>
@@ -467,7 +485,21 @@ export function NowPlayingModal({
               </h2>
               <div className="flex items-center gap-2 mt-0.5">
                 <p className="truncate text-[14px] text-[#A3ACA5]">
-                  {track.artist}
+                  {track.artist.split(',').map((part, idx, arr) => {
+                    const name = part.trim();
+                    return (
+                      <span key={`${name}-${idx}`}>
+                        <button
+                          type="button"
+                          onClick={() => onOpenArtist(name)}
+                          className="hover:underline hover:text-[#E6EDE3] transition-colors"
+                        >
+                          {name}
+                        </button>
+                        {idx < arr.length - 1 ? ', ' : ''}
+                      </span>
+                    );
+                  })}
                   {track.album ? ` · ${track.album}` : ''}
                 </p>
                 <button
