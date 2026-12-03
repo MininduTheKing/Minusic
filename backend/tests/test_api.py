@@ -203,3 +203,45 @@ def test_admin_dashboard_endpoints(monkeypatch):
         # Delete user as admin
         assert client.delete(f"/api/admin/users/{user_id}", headers=admin_headers).status_code == 200
         assert client.get("/api/admin/users", headers=admin_headers).json()["total"] == 0
+
+
+def test_user_listening_stats():
+    with TestClient(app) as client:
+        reg = client.post(
+            "/api/auth/register",
+            json={"username": "statsuser", "display_name": "Stats User", "password": "password123"},
+        )
+        assert reg.status_code == 200
+        headers = {"Authorization": f"Bearer {reg.json()['token']}"}
+
+        t1 = {
+            "video_id": "s1",
+            "title": "Dawn Chorus",
+            "artist": "Thom Yorke",
+            "album": "ANIMA",
+            "duration": "5:23",
+        }
+        t2 = {
+            "video_id": "s2",
+            "title": "Nude",
+            "artist": "Radiohead",
+            "album": "In Rainbows",
+            "duration": "4:15",
+        }
+        client.post("/api/library/history", json=t1, headers=headers)
+        client.post("/api/library/history", json=t1, headers=headers)
+        client.post("/api/library/history", json=t2, headers=headers)
+
+        stats_res = client.get("/api/library/stats", params={"period": "all"}, headers=headers)
+        assert stats_res.status_code == 200
+        data = stats_res.json()
+        assert data["summary"]["total_plays"] == 3
+        assert data["summary"]["unique_tracks"] == 2
+        assert data["summary"]["unique_artists"] == 2
+        assert data["summary"]["total_minutes"] == 15
+        assert data["summary"]["longest_streak_days"] >= 1
+        assert data["top_tracks"][0]["video_id"] == "s1"
+        assert data["top_tracks"][0]["plays"] == 2
+        assert data["top_artists"][0]["artist"] == "Thom Yorke"
+        assert data["top_albums"][0]["album"] == "ANIMA"
+        assert len(data["eras"]) >= 1

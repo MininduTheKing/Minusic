@@ -1140,3 +1140,277 @@ def admin_top_content(limit: int = 12) -> dict[str, Any]:
         "top_artists": [dict(r) for r in top_artists],
         "top_playlists": [dict(r) for r in top_playlists],
     }
+
+
+def _parse_duration_seconds(raw: str | None) -> int:
+    if not raw:
+        return 210
+    parts = raw.strip().split(":")
+    try:
+        nums = [int(p) for p in parts]
+        if len(nums) == 2:
+            return nums[0] * 60 + nums[1]
+        if len(nums) == 3:
+            return nums[0] * 3600 + nums[1] * 60 + nums[2]
+    except ValueError:
+        pass
+    return 210
+
+
+def get_user_listening_stats(user_id: str = "default", period: str = "all") -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    cutoff = ""
+    if period == "7d":
+        cutoff = (now - timedelta(days=7)).isoformat()
+    elif period == "30d":
+        cutoff = (now - timedelta(days=30)).isoformat()
+    elif period == "year":
+        cutoff = f"{now.year}-01-01T00:00:00"
+
+    with get_conn() as conn:
+        if cutoff:
+            rows = conn.execute(
+                """
+                SELECT video_id, title, artist, album, duration, thumbnail, played_at
+                FROM play_history
+                WHERE user_id = ? AND played_at >= ?
+                ORDER BY played_at ASC
+                """,
+                (user_id, cutoff),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT video_id, title, artist, album, duration, thumbnail, played_at
+                FROM play_history
+                WHERE user_id = ?
+                ORDER BY played_at ASC
+                """,
+                (user_id,),
+            ).fetchall()
+
+        all_artists_before = set()
+        if period != "all":
+            prev_rows = conn.execute(
+                "SELECT DISTINCT LOWER(artist) AS a FROM play_history WHERE user_id = ? AND played_at < ?",
+                (user_id, cutoff),
+            ).fetchall()
+            all_artists_before = {r["a"] for r in prev_rows if r["a"]}
+
+        likes_count = conn.execute(
+            "SELECT COUNT(*) AS c FROM liked_songs WHERE user_id = ?", (user_id,)
+        ).fetchone()["c"]
+        playlists_count = conn.execute(
+            "SELECT COUNT(*) AS c FROM playlists WHERE user_id = ?", (user_id,)
+        ).fetchone()["c"]
+        favorite_artists_count = conn.execute(
+            "SELECT COUNT(*) AS c FROM favorite_artists WHERE user_id = ?", (user_id,)
+        ).fetchone()["c"]
+
+    total_seconds = 0
+    track_map: dict[str, dict[str, Any]] = {}
+    artist_map: dict[str, dict[str, Any]] = {}
+    album_map: dict[str, dict[str, Any]] = {}
+    day_map: dict[str, dict[str, int]] = {}
+    month_map: dict[str, dict[str, Any]] = {}
+    time_buckets = {"morning": 0, "afternoon": 0, "evening": 0, "night": 0}
+    period_artists: set[str] = set()
+
+    for r in rows:
+        sec = _parse_duration_seconds(r["duration"])
+        total_seconds += sec
+        vid = r["video_id"]
+        title = r["title"] or "Unknown Track"
+        artist = r["artist"] or "Unknown Artist"
+        album = (r["album"] or "").strip()
+        thumb = r["thumbnail"] or ""
+        played_at = r["played_at"] or ""
+
+        # Track aggregation
+        if vid not in track_map:
+            track_map[vid] = {
+                "video_id": vid,
+                "title": title,
+                "artist": artist,
+                "album": album,
+                "duration": r["duration"] or "",
+                "thumbnail": thumb,
+                "plays": 0,
+                "seconds": 0,
+                "first_played_at": played_at,
+            }
+        track_map[vid]["plays"] += 1
+        track_map[vid]["seconds"] += sec
+        if thumb and not track_map[vid]["thumbnail"]:
+            track_map[vid]["thumbnail"] = thumb
+
+        # Artist aggregation
+        primary_artist = artist.split(",")[0].strip() or artist
+        akey = primary_artist.lower()
+        if primary_artist and primary_artist != "Unknown Artist":
+            period_artists.add(akey)
+            if akey not in artist_map:
+                artist_map[akey] = {
+                    "artist": primary_artist,
+                    "thumbnail": thumb,
+                    "plays": 0,
+                    "seconds": 0,
+                    "tracks": {},
+                }
+            artist_map[akey]["plays"] += 1
+            artist_map[akey]["seconds"] += sec
+            artist_map[akey]["tracks"][title] = artist_map[akey]["tracks"].get(title, 0) + 1
+            if thumb and not artist_map[akey]["thumbnail"]:
+                artist_map[akey]["thumbnail"] = thumb
+
+        # Album aggregation
+        if album:
+            alb_key = f"{album.lower()}::{akey}"
+            if alb_key not in album_map:
+                album_map[alb_key] = {
+                    "album": album,
+                    "artist": primary_artist,
+                    "thumbnail": thumb,
+                    "plays": 0,
+                }
+            album_map[alb_key]["plays"] += 1
+
+        # Day & Month & Hour aggregation
+        if len(played_at) >= 10:
+            day = played_at[:10]
+            if day not in day_map:
+                day_map[day] = {"plays": 0, "seconds": 0}
+            day_map[day]["plays"] += 1
+            day_map[day]["seconds"] += sec
+
+            month = played_at[:7]
+            if month not in month_map:
+                month_map[month] = {"month": month, "plays": 0, "seconds": 0, "artists": {}}
+            month_map[month]["plays"] += 1
+            month_map[month]["seconds"] += sec
+            if primary_artist and primary_artist != "Unknown Artist":
+                month_map[month]["artists"][primary_artist] = (
+                    month_map[month]["artists"].get(primary_artist, 0) + 1
+                )
+
+        if len(played_at) >= 13:
+            try:
+                hour = int(played_at[11:13])
+                if 5 <= hour < 12:
+                    time_buckets["morning"] += 1
+                elif 12 <= hour < 17:
+                    time_buckets["afternoon"] += 1
+                elif 17 <= hour < 21:
+                    time_buckets["evening"] += 1
+                else:
+                    time_buckets["night"] += 1
+            except ValueError:
+                pass
+
+    # Streaks
+    sorted_days = sorted(day_map.keys())
+    longest_streak = 0
+    current_run = 0
+    prev_date = None
+    for d in sorted_days:
+        dt = datetime.strptime(d, "%Y-%m-%d").date()
+        if prev_date and (dt - prev_date).days == 1:
+            current_run += 1
+        else:
+            current_run = 1
+        if current_run > longest_streak:
+            longest_streak = current_run
+        prev_date = dt
+
+    active_streak = 0
+    if sorted_days:
+        today = now.date()
+        last_dt = datetime.strptime(sorted_days[-1], "%Y-%m-%d").date()
+        if (today - last_dt).days <= 1:
+            active_streak = 1
+            for i in range(len(sorted_days) - 2, -1, -1):
+                dt_cur = datetime.strptime(sorted_days[i + 1], "%Y-%m-%d").date()
+                dt_prev = datetime.strptime(sorted_days[i], "%Y-%m-%d").date()
+                if (dt_cur - dt_prev).days == 1:
+                    active_streak += 1
+                else:
+                    break
+
+    peak_day = None
+    if day_map:
+        best_day, best_stats = max(day_map.items(), key=lambda kv: (kv[1]["plays"], kv[1]["seconds"]))
+        peak_day = {
+            "date": best_day,
+            "plays": best_stats["plays"],
+            "minutes": max(1, round(best_stats["seconds"] / 60)),
+        }
+
+    top_tracks = sorted(track_map.values(), key=lambda t: (t["plays"], t["seconds"]), reverse=True)[:10]
+    for t in top_tracks:
+        t["minutes"] = max(1, round(t.pop("seconds") / 60))
+
+    top_artists_raw = sorted(artist_map.values(), key=lambda a: (a["plays"], a["seconds"]), reverse=True)[:8]
+    top_artists = []
+    for a in top_artists_raw:
+        top_track_name = max(a["tracks"].items(), key=lambda kv: kv[1])[0] if a["tracks"] else ""
+        top_artists.append(
+            {
+                "artist": a["artist"],
+                "thumbnail": a["thumbnail"],
+                "plays": a["plays"],
+                "minutes": max(1, round(a["seconds"] / 60)),
+                "top_track": top_track_name,
+            }
+        )
+
+    top_albums = sorted(album_map.values(), key=lambda a: a["plays"], reverse=True)[:6]
+
+    eras = []
+    for m in sorted(month_map.keys())[-6:]:
+        entry = month_map[m]
+        top_art = max(entry["artists"].items(), key=lambda kv: kv[1])[0] if entry["artists"] else ""
+        eras.append(
+            {
+                "month": m,
+                "plays": entry["plays"],
+                "minutes": max(1, round(entry["seconds"] / 60)),
+                "top_artist": top_art,
+            }
+        )
+
+    total_plays = len(rows)
+    dominant_bucket = max(time_buckets.items(), key=lambda kv: kv[1])[0] if total_plays > 0 else "evening"
+    vibe_labels = {
+        "morning": "Morning Listener",
+        "afternoon": "Afternoon Groover",
+        "evening": "Evening Unwinder",
+        "night": "Night Owl",
+    }
+
+    new_artists_count = len(period_artists - all_artists_before) if period != "all" else len(period_artists)
+
+    return {
+        "period": period,
+        "summary": {
+            "total_plays": total_plays,
+            "total_minutes": round(total_seconds / 60),
+            "unique_tracks": len(track_map),
+            "unique_artists": len(artist_map),
+            "unique_albums": len(album_map),
+            "new_artists": new_artists_count,
+            "longest_streak_days": longest_streak,
+            "current_streak_days": active_streak,
+            "likes_count": likes_count,
+            "playlists_count": playlists_count,
+            "favorite_artists_count": favorite_artists_count,
+        },
+        "peak_day": peak_day,
+        "top_tracks": top_tracks,
+        "top_artists": top_artists,
+        "top_albums": top_albums,
+        "time_of_day": {
+            "buckets": time_buckets,
+            "vibe_label": vibe_labels[dominant_bucket],
+        },
+        "eras": eras,
+    }

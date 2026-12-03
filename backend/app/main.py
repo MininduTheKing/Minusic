@@ -525,6 +525,14 @@ def post_history(track: TrackPayload, user_id: str = Depends(get_current_user_id
     return {"recorded": True}
 
 
+@app.get("/api/library/stats")
+def get_listening_stats(
+    period: str = Query(default="all", pattern="^(all|7d|30d|year)$"),
+    user_id: str = Depends(get_current_user_id),
+) -> dict[str, Any]:
+    return db.get_user_listening_stats(user_id=user_id, period=period)
+
+
 # --- Favorite Artists & Artist Mixes ---
 
 

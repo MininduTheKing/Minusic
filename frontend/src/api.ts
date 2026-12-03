@@ -10,6 +10,7 @@ import type {
   PlaylistDetail,
   SyncedLyricLine,
   Track,
+  UserListeningStats,
   UserPlaylist,
   UserProfile,
 } from './types';
@@ -170,6 +171,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(track),
     }),
+  getStats: (period: '7d' | '30d' | 'year' | 'all' = 'all') =>
+    request<UserListeningStats>(`/api/library/stats?period=${encodeURIComponent(period)}`),
 
   getArtists: () => request<{ artists: FavoriteArtist[] }>('/api/library/artists'),
   addArtist: (name: string, thumbnail = '') =>

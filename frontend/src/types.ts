@@ -78,7 +78,65 @@ export type ActiveView =
   | { type: 'user-playlist'; id: string }
   | { type: 'ytm-playlist'; browseId: string }
   | { type: 'ytm-album'; browseId: string }
-  | { type: 'artist-mix'; artistName: string };
+  | { type: 'artist-mix'; artistName: string }
+  | { type: 'stats' };
+
+export type StatsPeriod = '7d' | '30d' | 'year' | 'all';
+
+export interface UserListeningStats {
+  period: StatsPeriod;
+  summary: {
+    total_plays: number;
+    total_minutes: number;
+    unique_tracks: number;
+    unique_artists: number;
+    unique_albums: number;
+    new_artists: number;
+    longest_streak_days: number;
+    current_streak_days: number;
+    likes_count: number;
+    playlists_count: number;
+    favorite_artists_count: number;
+  };
+  peak_day: {
+    date: string;
+    plays: number;
+    minutes: number;
+  } | null;
+  top_tracks: (Track & {
+    plays: number;
+    minutes: number;
+    first_played_at: string;
+  })[];
+  top_artists: {
+    artist: string;
+    thumbnail: string;
+    plays: number;
+    minutes: number;
+    top_track: string;
+  }[];
+  top_albums: {
+    album: string;
+    artist: string;
+    thumbnail: string;
+    plays: number;
+  }[];
+  time_of_day: {
+    buckets: {
+      morning: number;
+      afternoon: number;
+      evening: number;
+      night: number;
+    };
+    vibe_label: string;
+  };
+  eras: {
+    month: string;
+    plays: number;
+    minutes: number;
+    top_artist: string;
+  }[];
+}
 
 export interface AdminOverview {
   users: {

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Download, Heart, Home, Library, ListMusic, Plus, Search } from 'lucide-react';
+import { BarChart3, Download, Heart, Home, Library, ListMusic, Plus, Search } from 'lucide-react';
 import type { ActiveView, UserPlaylist, UserProfile } from '../types';
 import { ProfileAvatar } from './ProfileAvatar';
 
@@ -147,6 +147,12 @@ export function Sidebar({
             <Heart size={20} strokeWidth={1.5} />,
             activeView.type === 'likes',
             () => handleNav({ type: 'likes' })
+          )}
+          {navItem(
+            'Your Stats',
+            <BarChart3 size={20} strokeWidth={1.5} />,
+            activeView.type === 'stats',
+            () => handleNav({ type: 'stats' })
           )}
         </nav>
 

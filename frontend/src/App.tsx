@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -25,6 +26,7 @@ import { ProfileAvatar } from './components/ProfileAvatar';
 import { ProfileModal } from './components/ProfileModal';
 import { QueueLyricsDrawer } from './components/QueueLyricsDrawer';
 import { Sidebar } from './components/Sidebar';
+import { StatsView } from './components/StatsView';
 import { TrackArt } from './components/TrackArt';
 import { TrackContextMenu } from './components/TrackContextMenu';
 import { TrackTable } from './components/TrackTable';
@@ -1556,6 +1558,19 @@ export function App() {
               </div>
             )}
 
+            {/* STATS / WRAPPED ANYTIME VIEW */}
+            {activeView.type === 'stats' && (
+              <StatsView
+                onPlayTrack={startTrack}
+                onOpenArtist={(artistName) => navigate({ type: 'artist-mix', artistName })}
+                onPlaylistSaved={(playlistId) => {
+                  refreshLibrary();
+                  navigate({ type: 'user-playlist', id: playlistId });
+                }}
+                onToast={showToast}
+              />
+            )}
+
             {/* PLAYLIST / ALBUM / ARTIST MIX DETAIL VIEW */}
             {(activeView.type === 'user-playlist' ||
               activeView.type === 'ytm-playlist' ||
@@ -1715,6 +1730,18 @@ export function App() {
         >
           <Library size={17} strokeWidth={1.5} />
           <span>Library</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate({ type: 'stats' })}
+          className={`pointer-events-auto flex items-center gap-2 rounded-full border px-4 py-2.5 text-[12px] font-medium backdrop-blur-xl shadow-[0_8px_24px_rgba(0,0,0,0.55)] active:scale-95 transition-all ${
+            activeView.type === 'stats'
+              ? 'border-[#8FB59E]/50 bg-[#1A1D1B]/90 text-[#8FB59E]'
+              : 'border-[#E6EDE3]/10 bg-[#0B0D0C]/70 text-[#A3ACA5]'
+          }`}
+        >
+          <BarChart3 size={17} strokeWidth={1.5} />
+          <span>Stats</span>
         </button>
       </nav>
 
