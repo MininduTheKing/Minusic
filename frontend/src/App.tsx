@@ -43,6 +43,18 @@ import { getCoverTemplate } from './utils/coverArt';
 
 const RECENT_SEARCHES_KEY = 'minusic_recent_searches';
 
+function shuffleTracks(list: Track[]): Track[] {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  if (copy.length >= 2 && copy.every((t, idx) => t.video_id === list[idx].video_id)) {
+    [copy[0], copy[1]] = [copy[1], copy[0]];
+  }
+  return copy;
+}
+
 export function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -136,6 +148,7 @@ export function App() {
     }
   }, []);
   const pendingResumeTimeRef = useRef<number>(savedSession?.currentTime || 0);
+  const unshuffledQueueRef = useRef<Track[] | null>(null);
 
   const [currentTrack, setCurrentTrack] = useState<Track | null>(savedSession?.track || null);
   const [queue, setQueue] = useState<Track[]>(savedSession?.queue || []);
@@ -359,7 +372,14 @@ export function App() {
 
   // Play a specific track
   const startTrack = useCallback(
-    async (track: Track, contextList?: Track[]) => {
+    async (
+      track: Track,
+      contextList?: Track[],
+      options?: { preserveQueue?: boolean; shuffleOverride?: boolean }
+    ) => {
+      const preserveQueue = options?.preserveQueue ?? false;
+      const isShuffled = options?.shuffleOverride ?? shuffle;
+
       setErrorMsg(null);
       if (currentTrack && currentTrack.video_id !== track.video_id) {
         setHistoryStack((prev) => [currentTrack, ...prev].slice(0, 30));
@@ -389,27 +409,40 @@ export function App() {
         .then(() => api.getHistory().then((r) => setRecentHistory(r.tracks)).catch(() => {}))
         .catch(() => {});
 
-      if (contextList && contextList.length > 1) {
-        const idx = contextList.findIndex((t) => t.video_id === track.video_id);
-        const upcoming = idx >= 0 ? contextList.slice(idx + 1) : contextList;
-        setQueue(upcoming);
-      } else {
-        setQueue([]);
+      const hasContext = Boolean(contextList && contextList.length > 0);
+      if (!preserveQueue) {
+        if (hasContext && contextList) {
+          const idx = contextList.findIndex((t) => t.video_id === track.video_id);
+          if (isShuffled) {
+            const others =
+              idx >= 0
+                ? contextList.filter((_, i) => i !== idx)
+                : contextList.filter((t) => t.video_id !== track.video_id);
+            unshuffledQueueRef.current = others;
+            setQueue(shuffleTracks(others));
+          } else {
+            const upcoming = idx >= 0 ? contextList.slice(idx + 1) : contextList;
+            unshuffledQueueRef.current = upcoming;
+            setQueue(upcoming);
+          }
+        } else {
+          unshuffledQueueRef.current = null;
+          setQueue([]);
+        }
       }
 
       try {
         const radioRes = await api.radio(track.video_id);
         setLyricsId(radioRes.lyrics_id);
-        if (!contextList || contextList.length <= 1) {
-          setQueue(radioRes.tracks);
-        } else {
-          setQueue((prev) => (prev.length === 0 ? radioRes.tracks : prev));
+        if (!preserveQueue && !hasContext) {
+          unshuffledQueueRef.current = radioRes.tracks;
+          setQueue(isShuffled ? shuffleTracks(radioRes.tracks) : radioRes.tracks);
         }
       } catch {
         // Non-fatal
       }
     },
-    [currentTrack, muted, volume]
+    [currentTrack, muted, volume, playbackRate, shuffle]
   );
 
   const handleTogglePlay = useCallback(() => {
@@ -425,15 +458,15 @@ export function App() {
 
   const handleNext = useCallback(() => {
     if (queue.length === 0) return;
-    let nextIdx = 0;
-    if (shuffle && queue.length > 1) {
-      nextIdx = Math.floor(Math.random() * queue.length);
-    }
-    const nextTrack = queue[nextIdx];
-    const remaining = queue.filter((_, i) => i !== nextIdx);
+    const [nextTrack, ...remaining] = queue;
     setQueue(remaining);
-    startTrack(nextTrack);
-  }, [queue, shuffle, startTrack]);
+    if (unshuffledQueueRef.current) {
+      unshuffledQueueRef.current = unshuffledQueueRef.current.filter(
+        (t) => t.video_id !== nextTrack.video_id
+      );
+    }
+    startTrack(nextTrack, undefined, { preserveQueue: true });
+  }, [queue, startTrack]);
 
   const handlePrev = useCallback(() => {
     const audio = audioRef.current;
@@ -446,10 +479,53 @@ export function App() {
       setHistoryStack(rest);
       if (currentTrack) {
         setQueue((q) => [currentTrack, ...q]);
+        if (unshuffledQueueRef.current) {
+          unshuffledQueueRef.current = [currentTrack, ...unshuffledQueueRef.current];
+        }
       }
-      startTrack(prevTrack);
+      startTrack(prevTrack, undefined, { preserveQueue: true });
     }
   }, [currentTrack, historyStack, startTrack]);
+
+  const handleToggleShuffle = useCallback(() => {
+    const next = !shuffle;
+    setShuffle(next);
+    if (next) {
+      setQueue((q) => {
+        unshuffledQueueRef.current = q;
+        return shuffleTracks(q);
+      });
+    } else {
+      setQueue((q) => {
+        const original = unshuffledQueueRef.current;
+        if (!original || original.length === 0) return q;
+        const remainingIds = new Set(q.map((t) => t.video_id));
+        const restored = original.filter((t) => remainingIds.has(t.video_id));
+        const restoredIds = new Set(restored.map((t) => t.video_id));
+        const extras = q.filter((t) => !restoredIds.has(t.video_id));
+        unshuffledQueueRef.current = null;
+        return [...restored, ...extras];
+      });
+    }
+  }, [shuffle]);
+
+  const handleSelectQueueTrack = useCallback(
+    (track: Track) => {
+      const idx = queue.findIndex((t) => t.video_id === track.video_id);
+      if (idx >= 0) {
+        const remaining = queue.slice(idx + 1);
+        setQueue(remaining);
+        if (unshuffledQueueRef.current) {
+          const remainingIds = new Set(remaining.map((t) => t.video_id));
+          unshuffledQueueRef.current = unshuffledQueueRef.current.filter((t) =>
+            remainingIds.has(t.video_id)
+          );
+        }
+      }
+      startTrack(track, undefined, { preserveQueue: true });
+    },
+    [queue, startTrack]
+  );
 
   // Spotify-style global keyboard shortcuts
   useEffect(() => {
@@ -803,7 +879,7 @@ export function App() {
               if (tracks.length === 0) return;
               setShuffle(true);
               const pick = tracks[Math.floor(Math.random() * tracks.length)];
-              startTrack(pick, tracks);
+              startTrack(pick, tracks, { shuffleOverride: true });
             }}
             aria-label="Shuffle play"
             className="flex h-10 w-10 items-center justify-center rounded-full bg-[#1A1D1B]/90 text-[#E6EDE3] hover:bg-[#242825] hover:scale-105 active:scale-95 disabled:opacity-40 transition-all"
@@ -1553,7 +1629,7 @@ export function App() {
           lyrics={lyricsText}
           lyricsLoading={lyricsLoading}
           onClose={() => setDrawerMode(null)}
-          onSelectTrack={(t) => startTrack(t)}
+          onSelectTrack={handleSelectQueueTrack}
           onOpenContextMenu={openContextMenu}
         />
       </div>
@@ -1591,7 +1667,7 @@ export function App() {
           setMuted(next);
           if (audioRef.current) audioRef.current.volume = next ? 0 : volume;
         }}
-        onToggleShuffle={() => setShuffle((s) => !s)}
+        onToggleShuffle={handleToggleShuffle}
         onToggleRepeat={() => setRepeat((r) => !r)}
         onToggleLike={() => currentTrack && handleToggleLike(currentTrack)}
         onToggleQueue={() => setDrawerMode((m) => (m === 'queue' ? null : 'queue'))}
@@ -1734,10 +1810,10 @@ export function App() {
           setMuted(next);
           if (audioRef.current) audioRef.current.volume = next ? 0 : volume;
         }}
-        onToggleShuffle={() => setShuffle((s) => !s)}
+        onToggleShuffle={handleToggleShuffle}
         onToggleRepeat={() => setRepeat((r) => !r)}
         onToggleLike={() => currentTrack && handleToggleLike(currentTrack)}
-        onSelectQueueTrack={(t) => startTrack(t)}
+        onSelectQueueTrack={handleSelectQueueTrack}
         onAddToPlaylist={handleAddToPlaylist}
         onChangePlaybackRate={(rate) => {
           setPlaybackRate(rate);
