@@ -32,6 +32,8 @@ def run_smart_cache_cycle(warm_limit: int = 5) -> dict[str, Any]:
 
     warmed = 0
     if warm_limit > 0:
+        import time
+
         ranked = sorted(deserving.items(), key=lambda kv: int(kv[1]["score"]), reverse=True)
         for vid, _ in ranked:
             if warmed >= warm_limit:
@@ -42,8 +44,13 @@ def run_smart_cache_cycle(warm_limit: int = 5) -> dict[str, Any]:
                 info = ytmusic_service.resolve_audio_stream(vid, False)
                 if info and audio_cache.cache_stream_to_disk(vid, info):
                     warmed += 1
+                    time.sleep(2.5)
             except Exception as exc:
-                print(f"[smart_cache] failed warming {vid}: {exc}", flush=True)
+                msg = str(exc)
+                print(f"[smart_cache] failed warming {vid}: {msg}", flush=True)
+                if "confirm you" in msg.lower() or "not a bot" in msg.lower():
+                    # Stop this cycle immediately instead of hammering YouTube during a bot-check
+                    break
                 continue
     audio_cache.record_warmed_count(warmed)
     return audio_cache.get_last_sync_stats()
@@ -51,12 +58,9 @@ def run_smart_cache_cycle(warm_limit: int = 5) -> dict[str, Any]:
 
 async def _smart_cache_maintenance_loop() -> None:
     await asyncio.sleep(15)
-    first_run = True
     while True:
         try:
-            limit = 25 if first_run else 10
-            first_run = False
-            await anyio.to_thread.run_sync(run_smart_cache_cycle, limit)
+            await anyio.to_thread.run_sync(run_smart_cache_cycle, 4)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
