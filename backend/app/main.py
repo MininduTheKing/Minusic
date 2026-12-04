@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import auth, db, ytmusic_service
+from . import audio_cache, auth, db, ytmusic_service
 
 _http_client: httpx.AsyncClient | None = None
 
@@ -383,12 +383,72 @@ async def prefetch_batch(payload: PrefetchBatchPayload) -> dict[str, int]:
     return {"warmed": warmed}
 
 
+def _parse_byte_range(range_header: str, total_size: int) -> tuple[int, int] | None:
+    if not range_header or not range_header.startswith("bytes="):
+        return None
+    spec = range_header[len("bytes=") :].split(",")[0].strip()
+    if "-" not in spec:
+        return None
+    start_s, end_s = spec.split("-", 1)
+    try:
+        if not start_s:
+            suffix = int(end_s)
+            if suffix <= 0:
+                return None
+            start = max(0, total_size - suffix)
+            end = total_size - 1
+        else:
+            start = int(start_s)
+            end = int(end_s) if end_s else total_size - 1
+            end = min(end, total_size - 1)
+        if start < 0 or start > end or start >= total_size:
+            return None
+        return start, end
+    except ValueError:
+        return None
+
+
 @app.get("/api/stream/{video_id}")
 async def stream_audio(
     video_id: str,
     request: Request,
     refresh: int = Query(default=0),
 ):
+    range_header = request.headers.get("range")
+    if not refresh:
+        cached = audio_cache.get_cached_audio(video_id)
+        if cached:
+            file_path, ctype, total_size = cached
+            parsed_range = _parse_byte_range(range_header, total_size) if range_header else None
+            if parsed_range:
+                start, end = parsed_range
+                length = end - start + 1
+                headers = {
+                    "Accept-Ranges": "bytes",
+                    "Content-Length": str(length),
+                    "Content-Range": f"bytes {start}-{end}/{total_size}",
+                    "Cache-Control": "no-store",
+                    "X-Minusic-Cache": "HIT",
+                }
+                return StreamingResponse(
+                    audio_cache.iter_file_range(file_path, start, end),
+                    status_code=206,
+                    headers=headers,
+                    media_type=ctype,
+                )
+            headers = {
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(total_size),
+                "Cache-Control": "no-store",
+                "X-Minusic-Cache": "HIT",
+            }
+            return StreamingResponse(
+                audio_cache.iter_file_range(file_path, 0, total_size - 1),
+                status_code=200,
+                headers=headers,
+                media_type=ctype,
+            )
+
     if refresh:
         ytmusic_service._STREAM_CACHE.pop(video_id, None)
     try:
@@ -396,11 +456,6 @@ async def stream_audio(
     except Exception as exc:
         print(f"[stream_audio] yt-dlp failed for {video_id}: {exc}", flush=True)
         raise HTTPException(status_code=502, detail=f"Couldn't resolve audio stream: {exc}") from exc
-
-    upstream_headers = dict(stream_info.get("http_headers") or {})
-    range_header = request.headers.get("range")
-    if range_header:
-        upstream_headers["Range"] = range_header
 
     client = _http_client or httpx.AsyncClient(follow_redirects=True, timeout=30.0)
     owns_client = _http_client is None
@@ -440,18 +495,50 @@ async def stream_audio(
     resp_headers: dict[str, str] = {
         "Accept-Ranges": "bytes",
         "Cache-Control": "no-store",
+        "X-Minusic-Cache": "MISS",
     }
     for h in ("content-length", "content-range"):
         if h in upstream_resp.headers:
             resp_headers[h.title()] = upstream_resp.headers[h]
 
     content_type = upstream_resp.headers.get("content-type", stream_info["mime_type"])
+    is_full_from_start = (
+        not range_header or range_header.strip().lower() in ("bytes=0-", "bytes=0-end")
+    ) and (
+        upstream_resp.status_code == 200
+        or (upstream_resp.headers.get("content-range", "").startswith("bytes 0-"))
+    )
+    expected_total: int | None = None
+    if upstream_resp.status_code == 200 and upstream_resp.headers.get("content-length"):
+        try:
+            expected_total = int(upstream_resp.headers["content-length"])
+        except ValueError:
+            expected_total = None
+    elif "/" in upstream_resp.headers.get("content-range", ""):
+        try:
+            expected_total = int(upstream_resp.headers["content-range"].split("/")[-1])
+        except ValueError:
+            expected_total = None
+
+    tmp_path = audio_cache.begin_write(video_id) if is_full_from_start else None
 
     async def body_iterator():
+        tmp_file = tmp_path.open("wb") if tmp_path else None
+        completed = False
         try:
             async for chunk in upstream_resp.aiter_bytes(chunk_size=131072):
+                if tmp_file is not None:
+                    tmp_file.write(chunk)
                 yield chunk
+            completed = True
         finally:
+            if tmp_file is not None:
+                tmp_file.close()
+            if tmp_path is not None:
+                if completed:
+                    audio_cache.commit_write(video_id, tmp_path, content_type, expected_total)
+                else:
+                    audio_cache.abort_write(video_id, tmp_path)
             await upstream_resp.aclose()
             if owns_client:
                 await client.aclose()

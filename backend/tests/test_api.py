@@ -5,7 +5,7 @@ import os
 
 from fastapi.testclient import TestClient
 
-from app import db
+from app import audio_cache, db
 from app.main import app
 
 
@@ -375,3 +375,40 @@ def test_collaborators_and_blends():
         refreshed = client.post(f"/api/library/blends/{blend['id']}/refresh", headers=hb)
         assert refreshed.status_code == 200
         assert len(refreshed.json()["tracks"]) == 3
+
+
+def test_audio_disk_cache_and_lru_eviction(tmp_path, monkeypatch):
+    monkeypatch.setattr(audio_cache, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(audio_cache, "MAX_CACHE_BYTES", 100)
+
+    # Write first cached track (60 bytes)
+    tmp1 = audio_cache.begin_write("track_1")
+    assert tmp1 is not None
+    tmp1.write_bytes(b"a" * 60)
+    audio_cache.commit_write("track_1", tmp1, "audio/mp4", 60)
+
+    hit1 = audio_cache.get_cached_audio("track_1")
+    assert hit1 is not None
+    assert hit1[1] == "audio/mp4"
+    assert hit1[2] == 60
+
+    # Serve cached track via /api/stream with Range request
+    with TestClient(app) as client:
+        full_res = client.get("/api/stream/track_1")
+        assert full_res.status_code == 200
+        assert full_res.headers.get("x-minusic-cache") == "HIT"
+        assert full_res.content == b"a" * 60
+
+        range_res = client.get("/api/stream/track_1", headers={"Range": "bytes=10-19"})
+        assert range_res.status_code == 206
+        assert range_res.headers.get("content-range") == "bytes 10-19/60"
+        assert range_res.content == b"a" * 10
+
+    # Write second track (60 bytes) -> exceeds 100 byte cap, evicts track_1
+    tmp2 = audio_cache.begin_write("track_2")
+    assert tmp2 is not None
+    tmp2.write_bytes(b"b" * 60)
+    audio_cache.commit_write("track_2", tmp2, "audio/webm", 60)
+
+    assert audio_cache.get_cached_audio("track_1") is None
+    assert audio_cache.get_cached_audio("track_2") is not None
