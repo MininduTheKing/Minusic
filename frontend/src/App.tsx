@@ -1583,8 +1583,20 @@ export function App() {
   return (
     <div className="flex h-dvh w-full flex-col bg-[#121413] text-[#E6EDE3] overflow-hidden">
       {/* Dual HTML5 Audio Engine (Gapless & Crossfade) */}
-      <audio ref={audioARef} {...getAudioHandlers('A')} />
-      <audio ref={audioBRef} {...getAudioHandlers('B')} />
+      <audio
+        ref={(el) => {
+          audioARef.current = el;
+          if (activeSlotRef.current === 'A') audioRef.current = el;
+        }}
+        {...getAudioHandlers('A')}
+      />
+      <audio
+        ref={(el) => {
+          audioBRef.current = el;
+          if (activeSlotRef.current === 'B') audioRef.current = el;
+        }}
+        {...getAudioHandlers('B')}
+      />
 
       {/* Main Workspace Row */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
