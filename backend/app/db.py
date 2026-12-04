@@ -1528,15 +1528,25 @@ def admin_top_content(limit: int = 12) -> dict[str, Any]:
     }
 
 
-def admin_lookup_tracks_metadata(video_ids: list[str]) -> dict[str, dict[str, str]]:
+def admin_lookup_tracks_metadata(video_ids: list[str]) -> dict[str, dict[str, Any]]:
     if not video_ids:
         return {}
     clean_ids = [v for v in dict.fromkeys(video_ids) if v]
     if not clean_ids:
         return {}
     placeholders = ",".join("?" for _ in clean_ids)
-    meta: dict[str, dict[str, str]] = {}
+    meta: dict[str, dict[str, Any]] = {}
     with get_conn() as conn:
+        play_rows = conn.execute(
+            f"""
+            SELECT video_id, COUNT(*) AS play_count, MAX(played_at) AS last_played
+            FROM play_history
+            WHERE video_id IN ({placeholders})
+            GROUP BY video_id
+            """,
+            tuple(clean_ids),
+        ).fetchall()
+        play_map = {r["video_id"]: int(r["play_count"] or 0) for r in play_rows}
         for tbl in ("play_history", "liked_songs", "playlist_tracks"):
             rows = conn.execute(
                 f"""
@@ -1554,8 +1564,138 @@ def admin_lookup_tracks_metadata(video_ids: list[str]) -> dict[str, dict[str, st
                         "title": r["title"] or vid,
                         "artist": r["artist"] or "",
                         "thumbnail": r["thumbnail"] or "",
+                        "play_count": play_map.get(vid, 0),
                     }
+        for vid in clean_ids:
+            if vid in meta and "play_count" not in meta[vid]:
+                meta[vid]["play_count"] = play_map.get(vid, 0)
     return meta
+
+
+def get_smart_cache_candidates(
+    most_played_limit: int = 20,
+    top_artists_limit: int = 6,
+    per_artist_limit: int = 4,
+    repeat_days: int = 14,
+    repeat_limit: int = 20,
+) -> dict[str, list[dict[str, Any]]]:
+    """Return track candidates that deserve to stay in the smart LRU audio cache."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=repeat_days)).isoformat()
+    with get_conn() as conn:
+        # 1. Most played songs overall
+        most_played_rows = conn.execute(
+            """
+            SELECT video_id, COUNT(*) AS play_count, MAX(played_at) AS last_played
+            FROM play_history
+            GROUP BY video_id
+            HAVING COUNT(*) >= 2
+            ORDER BY play_count DESC, last_played DESC
+            LIMIT ?
+            """,
+            (most_played_limit,),
+        ).fetchall()
+        if len(most_played_rows) < 5:
+            most_played_rows = conn.execute(
+                """
+                SELECT video_id, COUNT(*) AS play_count, MAX(played_at) AS last_played
+                FROM play_history
+                GROUP BY video_id
+                ORDER BY play_count DESC, last_played DESC
+                LIMIT ?
+                """,
+                (min(10, most_played_limit),),
+            ).fetchall()
+
+        # 2. Top songs from the most played artists
+        top_artist_rows = conn.execute(
+            """
+            SELECT LOWER(TRIM(artist)) AS artist_key, MAX(artist) AS artist, COUNT(*) AS artist_plays
+            FROM play_history
+            WHERE TRIM(artist) != ''
+            GROUP BY artist_key
+            ORDER BY artist_plays DESC
+            LIMIT ?
+            """,
+            (top_artists_limit,),
+        ).fetchall()
+        top_artist_tracks: list[dict[str, Any]] = []
+        seen_artist_vids: set[str] = set()
+        for arow in top_artist_rows:
+            akey = arow["artist_key"]
+            songs = conn.execute(
+                """
+                SELECT video_id, MAX(artist) AS artist, COUNT(*) AS play_count, MAX(played_at) AS last_played
+                FROM play_history
+                WHERE LOWER(TRIM(artist)) = ?
+                GROUP BY video_id
+                ORDER BY play_count DESC, last_played DESC
+                LIMIT ?
+                """,
+                (akey, per_artist_limit),
+            ).fetchall()
+            for s in songs:
+                vid = s["video_id"]
+                if vid not in seen_artist_vids:
+                    seen_artist_vids.add(vid)
+                    top_artist_tracks.append(
+                        {
+                            "video_id": vid,
+                            "artist": s["artist"] or arow["artist"],
+                            "play_count": int(s["play_count"] or 0),
+                        }
+                    )
+            if len(songs) < per_artist_limit:
+                liked = conn.execute(
+                    """
+                    SELECT video_id, MAX(artist) AS artist
+                    FROM liked_songs
+                    WHERE LOWER(TRIM(artist)) = ?
+                    GROUP BY video_id
+                    LIMIT ?
+                    """,
+                    (akey, per_artist_limit - len(songs)),
+                ).fetchall()
+                for lk in liked:
+                    vid = lk["video_id"]
+                    if vid not in seen_artist_vids:
+                        seen_artist_vids.add(vid)
+                        top_artist_tracks.append(
+                            {
+                                "video_id": vid,
+                                "artist": lk["artist"] or arow["artist"],
+                                "play_count": 0,
+                            }
+                        )
+
+        # 3. Recently played in-repeat songs (played >= 2 times in the repeat window)
+        repeat_rows = conn.execute(
+            """
+            SELECT video_id, COUNT(*) AS play_count, MAX(played_at) AS last_played
+            FROM play_history
+            WHERE played_at >= ?
+            GROUP BY video_id
+            HAVING COUNT(*) >= 2
+            ORDER BY play_count DESC, last_played DESC
+            LIMIT ?
+            """,
+            (cutoff, repeat_limit),
+        ).fetchall()
+
+    return {
+        "most_played": [
+            {"video_id": r["video_id"], "play_count": int(r["play_count"] or 0)}
+            for r in most_played_rows
+        ],
+        "top_artist": top_artist_tracks,
+        "recent_repeat": [
+            {
+                "video_id": r["video_id"],
+                "play_count": int(r["play_count"] or 0),
+                "last_played": r["last_played"],
+            }
+            for r in repeat_rows
+        ],
+    }
 
 
 def _parse_duration_seconds(raw: str | None) -> int:

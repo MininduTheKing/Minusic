@@ -89,6 +89,7 @@ export function AdminDashboard() {
 
   const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
   const [cacheData, setCacheData] = useState<AdminCacheResponse | null>(null);
+  const [syncingCache, setSyncingCache] = useState(false);
 
   // User detail drawer
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
@@ -900,6 +901,39 @@ export function AdminDashboard() {
         {/* AUDIO CACHE TAB */}
         {tab === 'cache' && cacheData && (
           <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#2C312E] bg-[#121413] px-5 py-3.5">
+              <div className="text-[12px] text-[#A3ACA5]">
+                <span className="font-medium text-[#E6EDE3]">Smart LRU Policy:</span>{' '}
+                Retains most-played tracks, top songs from top artists, recent repeats, and upcoming 4 queue tracks. Unused tracks outside these are pruned automatically.
+                {cacheData.sync_stats?.last_checked_at ? (
+                  <span className="ml-2 text-[#6F7872]">
+                    · Last check: {new Date(cacheData.sync_stats.last_checked_at * 1000).toLocaleTimeString()}
+                    {cacheData.sync_stats.evicted_unused > 0
+                      ? ` (${cacheData.sync_stats.evicted_unused} unused removed)`
+                      : ''}
+                  </span>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                disabled={syncingCache}
+                onClick={async () => {
+                  setSyncingCache(true);
+                  try {
+                    await adminApi.syncCache();
+                    const fresh = await adminApi.cache();
+                    setCacheData(fresh);
+                  } finally {
+                    setSyncingCache(false);
+                  }
+                }}
+                className="flex items-center gap-1.5 rounded-lg bg-[#242825] px-3 py-1.5 text-[12px] font-medium text-[#8FB59E] hover:bg-[#2C312E] disabled:opacity-50 transition-colors"
+              >
+                <RefreshCw size={13} className={syncingCache ? 'animate-spin' : ''} />
+                <span>{syncingCache ? 'Syncing…' : 'Sync & Prune Now'}</span>
+              </button>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="rounded-2xl border border-[#2C312E] bg-[#121413] p-5">
                 <span className="text-[11px] font-medium uppercase tracking-wider text-[#6F7872]">
@@ -932,7 +966,8 @@ export function AdminDashboard() {
                 <thead className="border-b border-[#2C312E] text-[11px] uppercase tracking-wider text-[#6F7872]">
                   <tr>
                     <th className="px-4 py-3">Track</th>
-                    <th className="px-4 py-3">Format</th>
+                    <th className="px-4 py-3">Retention Reason</th>
+                    <th className="px-4 py-3 text-right">Plays</th>
                     <th className="px-4 py-3 text-right">Size</th>
                     <th className="px-4 py-3">Last Accessed</th>
                     <th className="px-4 py-3 text-right">Action</th>
@@ -941,8 +976,8 @@ export function AdminDashboard() {
                 <tbody className="divide-y divide-[#2C312E]/60">
                   {cacheData.items.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-4 py-10 text-center text-[#6F7872]">
-                        No tracks cached on disk yet. Songs cache automatically as they finish streaming.
+                      <td colSpan={6} className="px-4 py-10 text-center text-[#6F7872]">
+                        No tracks cached on disk yet. Songs cache automatically as they finish streaming or via background smart warming.
                       </td>
                     </tr>
                   ) : (
@@ -964,12 +999,30 @@ export function AdminDashboard() {
                             <div className="min-w-0">
                               <p className="truncate font-medium text-[#E6EDE3]">{item.title}</p>
                               <p className="truncate text-[11px] text-[#6F7872]">
-                                {item.artist || item.video_id}
+                                {item.artist || item.video_id} · {item.content_type}
                               </p>
                             </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-[#A3ACA5]">{item.content_type}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1">
+                            {(item.reasons && item.reasons.length > 0 ? item.reasons : ['Cached']).map((reason) => (
+                              <span
+                                key={reason}
+                                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                  item.deserving
+                                    ? 'bg-[#8FB59E]/15 text-[#8FB59E]'
+                                    : 'bg-[#242825] text-[#A3ACA5]'
+                                }`}
+                              >
+                                {reason}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right text-[#A3ACA5]">
+                          {item.play_count ?? 0}
+                        </td>
                         <td className="px-4 py-3 text-right font-medium text-[#E6EDE3]">
                           {(item.size_bytes / (1024 * 1024)).toFixed(2)} MB
                         </td>

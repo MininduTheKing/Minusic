@@ -98,15 +98,29 @@ export interface AdminCacheItem {
   title: string;
   artist: string;
   thumbnail: string;
+  play_count?: number;
   size_bytes: number;
   content_type: string;
   last_accessed: string;
+  deserving?: boolean;
+  reasons?: string[];
+  score?: number;
+}
+
+export interface AdminCacheSyncStats {
+  last_checked_at: number | null;
+  deserving_count: number;
+  retained: number;
+  evicted_unused: number;
+  evicted_capacity: number;
+  warmed: number;
 }
 
 export interface AdminCacheResponse {
   items: AdminCacheItem[];
   total_bytes: number;
   max_bytes: number;
+  sync_stats?: AdminCacheSyncStats;
 }
 
 export interface PlaybackContext {

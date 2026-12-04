@@ -412,3 +412,47 @@ def test_audio_disk_cache_and_lru_eviction(tmp_path, monkeypatch):
 
     assert audio_cache.get_cached_audio("track_1") is None
     assert audio_cache.get_cached_audio("track_2") is not None
+
+
+def test_smart_cache_retention_and_unused_eviction(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(audio_cache, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(audio_cache, "MAX_CACHE_BYTES", 1024 * 1024)
+
+    # Record play history: vid_most (4x by TopArtist), vid_artist (1x by TopArtist), vid_repeat (2x)
+    for _ in range(4):
+        db.record_history({"video_id": "vid_most", "title": "Most", "artist": "TopArtist"})
+    db.record_history({"video_id": "vid_artist", "title": "Artist Hit", "artist": "TopArtist"})
+    for _ in range(2):
+        db.record_history({"video_id": "vid_repeat", "title": "Repeat Song", "artist": "OtherArtist"})
+
+    # Register upcoming 4 queue tracks
+    audio_cache.register_upcoming_queue(["vid_q1", "vid_q2", "vid_q3", "vid_q4"], owner_key="u1")
+
+    # Write vid_most and vid_unused to disk
+    for vid in ("vid_most", "vid_unused"):
+        tmp = audio_cache.begin_write(vid)
+        assert tmp is not None
+        tmp.write_bytes(b"x" * 50)
+        audio_cache.commit_write(vid, tmp, "audio/webm", 50)
+
+    # Age vid_unused past grace window, and age vid_most too (should still be retained because deserving!)
+    old_ts = time.time() - 7200
+    os.utime(tmp_path / "vid_unused.bin", (old_ts, old_ts))
+    os.utime(tmp_path / "vid_most.bin", (old_ts, old_ts))
+
+    candidates = db.get_smart_cache_candidates()
+    deserving = audio_cache.compute_deserving_tracks(candidates)
+
+    assert "Most Played" in deserving["vid_most"]["reasons"]
+    assert "Top Artist" in deserving["vid_artist"]["reasons"]
+    assert "On Repeat" in deserving["vid_repeat"]["reasons"]
+    for qid in ("vid_q1", "vid_q2", "vid_q3", "vid_q4"):
+        assert "Upcoming Queue" in deserving[qid]["reasons"]
+    assert "vid_unused" not in deserving
+
+    stats = audio_cache.reconcile_cache(deserving, unused_grace_seconds=60)
+    assert stats["evicted_unused"] == 1
+    assert audio_cache.get_cached_audio("vid_unused") is None
+    assert audio_cache.get_cached_audio("vid_most") is not None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import asyncio
 import os
 from pathlib import Path
 import threading
@@ -23,6 +24,42 @@ from . import audio_cache, auth, db, ytmusic_service
 _http_client: httpx.AsyncClient | None = None
 
 
+def run_smart_cache_cycle(warm_limit: int = 5) -> dict[str, Any]:
+    """Evaluate LRU audio cache retention, remove unused undeserving songs, and warm top candidates."""
+    candidates = db.get_smart_cache_candidates()
+    deserving = audio_cache.compute_deserving_tracks(candidates)
+    audio_cache.reconcile_cache(deserving)
+
+    warmed = 0
+    if warm_limit > 0:
+        ranked = sorted(deserving.items(), key=lambda kv: int(kv[1]["score"]), reverse=True)
+        for vid, _ in ranked:
+            if warmed >= warm_limit:
+                break
+            if audio_cache.is_cached(vid):
+                continue
+            try:
+                info = ytmusic_service.resolve_audio_stream(vid, use_cache=True)
+                if info and audio_cache.cache_stream_to_disk(vid, info):
+                    warmed += 1
+            except Exception:
+                continue
+    audio_cache.record_warmed_count(warmed)
+    return audio_cache.get_last_sync_stats()
+
+
+async def _smart_cache_maintenance_loop() -> None:
+    await asyncio.sleep(15)
+    while True:
+        try:
+            await anyio.to_thread.run_sync(run_smart_cache_cycle, 5)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"[smart_cache] maintenance error: {exc}", flush=True)
+        await asyncio.sleep(audio_cache.CHECK_INTERVAL_SECONDS)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global _http_client
@@ -33,9 +70,15 @@ async def lifespan(_app: FastAPI):
         limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
     )
     threading.Thread(target=lambda: ytmusic_service.get_discover(), daemon=True).start()
+    cache_task = asyncio.create_task(_smart_cache_maintenance_loop())
     try:
         yield
     finally:
+        cache_task.cancel()
+        try:
+            await cache_task
+        except asyncio.CancelledError:
+            pass
         await _http_client.aclose()
         _http_client = None
 
@@ -102,6 +145,8 @@ class UpdateProfilePayload(BaseModel):
 
 class PrefetchBatchPayload(BaseModel):
     video_ids: list[str]
+    source: str = "general"
+    owner: str = "default"
 
 
 def _get_google_client_id() -> str:
@@ -358,21 +403,32 @@ async def prefetch_audio(video_id: str) -> dict[str, bool]:
 
 @app.post("/api/prefetch-batch")
 async def prefetch_batch(payload: PrefetchBatchPayload) -> dict[str, int]:
-    """Warm up to 5 uncached tracks in parallel without blocking user-clicked streams."""
+    """Warm up to 5 uncached tracks (and disk-cache upcoming 3-4 queue tracks) in parallel."""
+    is_queue = payload.source == "queue"
+    if is_queue:
+        audio_cache.register_upcoming_queue(payload.video_ids[:4], owner_key=payload.owner or "default")
     targets = [
         vid
         for vid in payload.video_ids[:5]
-        if vid and vid not in ytmusic_service._STREAM_CACHE
+        if vid and (vid not in ytmusic_service._STREAM_CACHE or (is_queue and not audio_cache.is_cached(vid)))
     ]
     if not targets:
         return {"warmed": 0}
     warmed = 0
 
+    def _warm_sync(vid: str) -> bool:
+        res = ytmusic_service.resolve_audio_stream(vid, False)
+        if not res:
+            return False
+        if is_queue and not audio_cache.is_cached(vid):
+            audio_cache.cache_stream_to_disk(vid, res)
+        return True
+
     async def _warm_one(vid: str) -> None:
         nonlocal warmed
         try:
-            res = await anyio.to_thread.run_sync(ytmusic_service.resolve_audio_stream, vid, False)
-            if res:
+            ok = await anyio.to_thread.run_sync(_warm_sync, vid)
+            if ok:
                 warmed += 1
         except Exception:
             pass
@@ -877,6 +933,11 @@ def admin_analytics(
 def admin_audio_cache(_admin: str = Depends(get_current_admin)) -> dict[str, Any]:
     from datetime import datetime, timezone
 
+    if audio_cache.get_last_sync_stats().get("last_checked_at") is None:
+        candidates = db.get_smart_cache_candidates()
+        deserving = audio_cache.compute_deserving_tracks(candidates)
+        audio_cache.reconcile_cache(deserving)
+
     raw = audio_cache.list_cached_items()
     items = raw["items"]
     vids = [str(it["video_id"]) for it in items]
@@ -892,16 +953,27 @@ def admin_audio_cache(_admin: str = Depends(get_current_admin)) -> dict[str, Any
                 "title": m.get("title", vid),
                 "artist": m.get("artist", ""),
                 "thumbnail": m.get("thumbnail", ""),
+                "play_count": m.get("play_count", 0),
                 "size_bytes": it["size_bytes"],
                 "content_type": it["content_type"],
                 "last_accessed": ts,
+                "deserving": bool(it.get("deserving")),
+                "reasons": list(it.get("reasons") or []),
+                "score": int(it.get("score") or 0),
             }
         )
     return {
         "items": enriched,
         "total_bytes": raw["total_bytes"],
         "max_bytes": raw["max_bytes"],
+        "sync_stats": raw.get("sync_stats"),
     }
+
+
+@app.post("/api/admin/cache/sync")
+async def admin_sync_audio_cache(_admin: str = Depends(get_current_admin)) -> dict[str, Any]:
+    stats = await anyio.to_thread.run_sync(run_smart_cache_cycle, 5)
+    return {"stats": stats}
 
 
 @app.delete("/api/admin/cache/{video_id}")

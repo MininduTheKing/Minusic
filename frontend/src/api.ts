@@ -126,11 +126,11 @@ export const api = {
   prefetch: (videoId: string) =>
     fetch(`${API_BASE}/api/prefetch/${encodeURIComponent(videoId)}`, { method: 'POST' }).catch(() => {}),
 
-  prefetchBatch: (videoIds: string[]) =>
+  prefetchBatch: (videoIds: string[], source: 'general' | 'queue' = 'general', owner = 'default') =>
     fetch(`${API_BASE}/api/prefetch-batch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ video_ids: videoIds.slice(0, 3) }),
+      body: JSON.stringify({ video_ids: videoIds.slice(0, 5), source, owner }),
     }).catch(() => {}),
 
   // Library
@@ -298,6 +298,10 @@ export const adminApi = {
   analytics: (limit = 12) =>
     adminRequest<AdminAnalytics>(`/api/admin/analytics?limit=${limit}`),
   cache: () => adminRequest<AdminCacheResponse>('/api/admin/cache'),
+  syncCache: () =>
+    adminRequest<{ stats: NonNullable<AdminCacheResponse['sync_stats']> }>('/api/admin/cache/sync', {
+      method: 'POST',
+    }),
   deleteCacheItem: (videoId: string) =>
     adminRequest<{ deleted: boolean }>(`/api/admin/cache/${encodeURIComponent(videoId)}`, {
       method: 'DELETE',

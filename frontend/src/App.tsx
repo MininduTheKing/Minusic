@@ -814,15 +814,15 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [currentUser, recentHistory]);
 
-  // Prefetch next 2 tracks in queue 1.5s after playback starts for instant Next/Skip
+  // Prefetch next 4 tracks in queue 1.5s after playback starts for instant Next/Skip & smart disk cache
   useEffect(() => {
     if (!isPlaying || queue.length === 0) return;
-    const nextIds = queue.slice(0, 2).map((t) => t.video_id);
+    const nextIds = queue.slice(0, 4).map((t) => t.video_id);
     const timer = window.setTimeout(() => {
-      api.prefetchBatch(nextIds);
+      api.prefetchBatch(nextIds, 'queue', currentUser?.id || 'default');
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [isPlaying, queue]);
+  }, [isPlaying, queue, currentUser]);
 
   // Fetch lyrics when drawer or NowPlaying opens (also fetch synced lyrics from lrclib)
   useEffect(() => {
