@@ -141,10 +141,10 @@ export const api = {
     request<{ removed: boolean }>(`/api/library/likes/${encodeURIComponent(videoId)}`, { method: 'DELETE' }),
 
   getPlaylists: () => request<{ playlists: UserPlaylist[] }>('/api/library/playlists'),
-  createPlaylist: (name: string, description = '') =>
+  createPlaylist: (name: string, description = '', tracks: Track[] = []) =>
     request<UserPlaylist>('/api/library/playlists', {
       method: 'POST',
-      body: JSON.stringify({ name, description }),
+      body: JSON.stringify({ name, description, tracks }),
     }),
   importPlaylist: (url: string, name = '') =>
     request<{ playlist: UserPlaylist; imported_count: number; total_found: number }>(
@@ -168,6 +168,11 @@ export const api = {
       `/api/library/playlists/${encodeURIComponent(id)}/tracks/${encodeURIComponent(videoId)}`,
       { method: 'DELETE' }
     ),
+  reorderPlaylist: (id: string, videoIds: string[]) =>
+    request<{ ok: boolean }>(`/api/library/playlists/${encodeURIComponent(id)}/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ video_ids: videoIds }),
+    }),
   addCollaborator: (playlistId: string, username: string) =>
     request<{ collaborator: PlaylistCollaborator }>(
       `/api/library/playlists/${encodeURIComponent(playlistId)}/collaborators`,

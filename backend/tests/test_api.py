@@ -482,3 +482,28 @@ def test_smart_cache_retention_and_unused_eviction(tmp_path, monkeypatch):
     assert all(blocking is False for _, blocking in called_with)
     assert audio_cache.is_cached("vid_repeat")
     assert audio_cache.is_cached("vid_q1")
+
+
+def test_playlist_reorder_and_batch_create():
+    with TestClient(app) as client:
+        tracks = [
+            {"video_id": "v1", "title": "Song 1", "artist": "Artist A"},
+            {"video_id": "v2", "title": "Song 2", "artist": "Artist B"},
+            {"video_id": "v3", "title": "Song 3", "artist": "Artist C"},
+        ]
+        pl = client.post(
+            "/api/library/playlists",
+            json={"name": "Saved Queue", "description": "From queue", "tracks": tracks},
+        )
+        assert pl.status_code == 200
+        pid = pl.json()["id"]
+        assert pl.json()["track_count"] == 3
+
+        reorder = client.put(
+            f"/api/library/playlists/{pid}/reorder",
+            json={"video_ids": ["v3", "v1", "v2"]},
+        )
+        assert reorder.status_code == 200
+
+        detail = client.get(f"/api/library/playlists/{pid}").json()
+        assert [t["video_id"] for t in detail["tracks"]] == ["v3", "v1", "v2"]

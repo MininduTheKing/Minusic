@@ -114,6 +114,11 @@ class TrackPayload(BaseModel):
 class PlaylistCreate(BaseModel):
     name: str
     description: str = ""
+    tracks: list[TrackPayload] = Field(default_factory=list)
+
+
+class PlaylistReorderPayload(BaseModel):
+    video_ids: list[str]
 
 
 class ImportPlaylistPayload(BaseModel):
@@ -642,7 +647,13 @@ def get_playlists(user_id: str = Depends(get_current_user_id)) -> dict[str, Any]
 def create_playlist(payload: PlaylistCreate, user_id: str = Depends(get_current_user_id)) -> dict[str, Any]:
     if not payload.name.strip():
         raise HTTPException(status_code=400, detail="Playlist name cannot be empty")
-    return db.create_playlist(payload.name, payload.description, user_id=user_id)
+    pl = db.create_playlist(payload.name, payload.description, user_id=user_id)
+    if payload.tracks:
+        added = db.add_tracks_to_playlist_batch(
+            pl["id"], [t.model_dump() for t in payload.tracks], user_id=user_id
+        )
+        pl["track_count"] = added
+    return pl
 
 
 @app.post("/api/library/import")
@@ -695,6 +706,17 @@ def remove_playlist_track(
     playlist_id: str, video_id: str, user_id: str = Depends(get_current_user_id)
 ) -> dict[str, bool]:
     return {"removed": db.remove_track_from_playlist(playlist_id, video_id, user_id=user_id)}
+
+
+@app.put("/api/library/playlists/{playlist_id}/reorder")
+def reorder_playlist_tracks(
+    playlist_id: str,
+    payload: PlaylistReorderPayload,
+    user_id: str = Depends(get_current_user_id),
+) -> dict[str, bool]:
+    if not db.reorder_playlist_tracks(playlist_id, payload.video_ids, user_id=user_id):
+        raise HTTPException(status_code=404, detail="Playlist not found")
+    return {"ok": True}
 
 
 class CollaboratorPayload(BaseModel):

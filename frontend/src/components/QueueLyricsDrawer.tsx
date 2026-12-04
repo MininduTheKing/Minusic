@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import type { Track } from '../types';
+import { DraggableQueueList } from './DraggableQueueList';
 import { PlaybackFlowControls } from './PlaybackFlowControls';
 import { TrackArt } from './TrackArt';
 
@@ -13,6 +14,10 @@ interface QueueLyricsDrawerProps {
   autoplaySimilar: boolean;
   onCrossfadeChange: (seconds: number) => void;
   onToggleAutoplaySimilar: () => void;
+  onReorderQueue: (fromIndex: number, toIndex: number) => void;
+  onRemoveQueueIndex: (index: number) => void;
+  onClearQueue: () => void;
+  onSaveQueueAsPlaylist: () => void;
   onClose: () => void;
   onSelectTrack: (track: Track) => void;
   onOpenContextMenu: (track: Track, x: number, y: number) => void;
@@ -28,6 +33,10 @@ export function QueueLyricsDrawer({
   autoplaySimilar,
   onCrossfadeChange,
   onToggleAutoplaySimilar,
+  onReorderQueue,
+  onRemoveQueueIndex,
+  onClearQueue,
+  onSaveQueueAsPlaylist,
   onClose,
   onSelectTrack,
   onOpenContextMenu,
@@ -90,44 +99,16 @@ export function QueueLyricsDrawer({
                 </div>
               )}
 
-              <div>
-                <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.08em] text-[#6F7872]">
-                  Next in Queue
-                </div>
-                {queue.length === 0 ? (
-                  <p className="text-[13px] text-[#6F7872]">
-                    Play a song to load radio recommendations.
-                  </p>
-                ) : (
-                  <div className="space-y-1">
-                    {queue.map((t, i) => (
-                      <button
-                        key={`${t.video_id}-${i}`}
-                        type="button"
-                        onClick={() => onSelectTrack(t)}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          onOpenContextMenu(t, e.clientX, e.clientY);
-                        }}
-                        className="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-[#242825] transition-colors"
-                      >
-                        <TrackArt
-                          videoId={t.video_id}
-                          src={t.thumbnail}
-                          className="h-9 w-9 shrink-0 rounded object-cover bg-[#1A1D1B]"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13px] text-[#E6EDE3]">{t.title}</div>
-                          <div className="truncate text-[12px] text-[#A3ACA5]">{t.artist}</div>
-                        </div>
-                        <span className="text-[11px] tabular-nums text-[#6F7872]">
-                          {t.duration || ''}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <DraggableQueueList
+                queue={queue}
+                hasCurrentTrack={Boolean(currentTrack)}
+                onSelectTrack={onSelectTrack}
+                onReorderQueue={onReorderQueue}
+                onRemoveQueueIndex={onRemoveQueueIndex}
+                onClearQueue={onClearQueue}
+                onSaveQueueAsPlaylist={onSaveQueueAsPlaylist}
+                onOpenContextMenu={onOpenContextMenu}
+              />
             </div>
           ) : (
             <div>

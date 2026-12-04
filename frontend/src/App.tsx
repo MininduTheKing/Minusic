@@ -140,6 +140,7 @@ export function App() {
   const [blendModalOpen, setBlendModalOpen] = useState(false);
   const [collaboratorsModalOpen, setCollaboratorsModalOpen] = useState(false);
   const [pendingPlaylistTrack, setPendingPlaylistTrack] = useState<Track | null>(null);
+  const [pendingQueueTracks, setPendingQueueTracks] = useState<Track[] | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
@@ -1165,6 +1166,14 @@ export function App() {
   };
 
   const handleCreatePlaylist = async (name: string, description: string) => {
+    if (pendingQueueTracks && pendingQueueTracks.length > 0) {
+      const created = await api.createPlaylist(name, description, pendingQueueTracks);
+      setUserPlaylists((prev) => [created, ...prev]);
+      showToast(`Saved ${pendingQueueTracks.length} tracks to "${created.name}"`);
+      setPendingQueueTracks(null);
+      navigate({ type: 'user-playlist', id: created.id });
+      return;
+    }
     const created = await api.createPlaylist(name, description);
     if (pendingPlaylistTrack) {
       await api.addTrackToPlaylist(created.id, pendingPlaylistTrack);
@@ -1177,6 +1186,101 @@ export function App() {
     }
     navigate({ type: 'user-playlist', id: created.id });
   };
+
+  const handleReorderQueue = useCallback((fromIndex: number, toIndex: number) => {
+    setQueue((prev) => {
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length ||
+        fromIndex === toIndex
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const handleRemoveQueueIndex = useCallback((index: number) => {
+    setQueue((prev) => prev.filter((_, i) => i !== index));
+  }, []);
+
+  const handleClearQueue = useCallback(() => {
+    if (!currentTrack) {
+      unshuffledQueueRef.current = null;
+      setQueue([]);
+      showToast('Queue cleared');
+      return;
+    }
+    const previousIds = new Set(queue.map((t) => t.video_id));
+    unshuffledQueueRef.current = null;
+    setQueue([]);
+    api
+      .radio(currentTrack.video_id)
+      .then((res) => {
+        const candidates = res.tracks.filter((t) => t.video_id !== currentTrack.video_id);
+        const fresh = candidates.filter((t) => !previousIds.has(t.video_id));
+        const nextList = fresh.length >= 4 ? fresh : candidates;
+        if (nextList.length > 0) {
+          unshuffledQueueRef.current = nextList;
+          setQueue(shuffle ? shuffleTracks(nextList) : nextList);
+          showToast('Queue refreshed with similar tracks');
+        } else {
+          showToast('Queue cleared');
+        }
+      })
+      .catch(() => {
+        showToast('Queue cleared');
+      });
+  }, [currentTrack, queue, showToast, shuffle]);
+
+  const handleSaveQueueAsPlaylist = useCallback(() => {
+    const combined: Track[] = [];
+    const seen = new Set<string>();
+    for (const t of [...(currentTrack ? [currentTrack] : []), ...queue]) {
+      if (!seen.has(t.video_id)) {
+        seen.add(t.video_id);
+        combined.push(t);
+      }
+    }
+    if (combined.length === 0) return;
+    setPendingPlaylistTrack(null);
+    setPendingQueueTracks(combined);
+    setCreateModalOpen(true);
+  }, [currentTrack, queue]);
+
+  const handleReorderPlaylist = useCallback(
+    (playlistId: string, fromIndex: number, toIndex: number) => {
+      if (!detailView || fromIndex === toIndex) return;
+      const prevTracks = detailView.tracks;
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prevTracks.length ||
+        toIndex >= prevTracks.length
+      ) {
+        return;
+      }
+      const nextTracks = [...prevTracks];
+      const [moved] = nextTracks.splice(fromIndex, 1);
+      nextTracks.splice(toIndex, 0, moved);
+      setDetailView((prev) => (prev ? { ...prev, tracks: nextTracks } : prev));
+      api
+        .reorderPlaylist(
+          playlistId,
+          nextTracks.map((t) => t.video_id)
+        )
+        .catch(() => {
+          setDetailView((prev) => (prev ? { ...prev, tracks: prevTracks } : prev));
+          showToast("Couldn't save playlist order");
+        });
+    },
+    [detailView, showToast]
+  );
 
   const openContextMenu = useCallback(
     (track: Track, x: number, y: number, onRemoveFromPlaylist?: () => void) => {
@@ -2393,6 +2497,11 @@ export function App() {
                           ? (vid) => handleRemoveFromPlaylist(activeView.id, vid)
                           : undefined
                       }
+                      onReorder={
+                        activeView.type === 'user-playlist' && !playlistFilter.trim()
+                          ? (fromIdx, toIdx) => handleReorderPlaylist(activeView.id, fromIdx, toIdx)
+                          : undefined
+                      }
                     />
                   </>
                 ) : (
@@ -2416,6 +2525,10 @@ export function App() {
           autoplaySimilar={autoplaySimilar}
           onCrossfadeChange={setCrossfadeSeconds}
           onToggleAutoplaySimilar={() => setAutoplaySimilar((v) => !v)}
+          onReorderQueue={handleReorderQueue}
+          onRemoveQueueIndex={handleRemoveQueueIndex}
+          onClearQueue={handleClearQueue}
+          onSaveQueueAsPlaylist={handleSaveQueueAsPlaylist}
           onClose={() => setDrawerMode(null)}
           onSelectTrack={handleSelectQueueTrack}
           onOpenContextMenu={openContextMenu}
@@ -2525,6 +2638,7 @@ export function App() {
         onClose={() => {
           setCreateModalOpen(false);
           setPendingPlaylistTrack(null);
+          setPendingQueueTracks(null);
         }}
         onCreate={handleCreatePlaylist}
       />
@@ -2644,6 +2758,10 @@ export function App() {
         autoplaySimilar={autoplaySimilar}
         onCrossfadeChange={setCrossfadeSeconds}
         onToggleAutoplaySimilar={() => setAutoplaySimilar((v) => !v)}
+        onReorderQueue={handleReorderQueue}
+        onRemoveQueueIndex={handleRemoveQueueIndex}
+        onClearQueue={handleClearQueue}
+        onSaveQueueAsPlaylist={handleSaveQueueAsPlaylist}
         isArtistFollowed={
           currentTrack
             ? favoriteArtistNames.has(currentTrack.artist.split(',')[0].trim().toLowerCase())

@@ -711,6 +711,78 @@ def remove_track_from_playlist(playlist_id: str, video_id: str, user_id: str = "
         return cur.rowcount > 0
 
 
+def reorder_playlist_tracks(playlist_id: str, video_ids: list[str], user_id: str = "default") -> bool:
+    clean_ids = [v for v in dict.fromkeys(video_ids) if v]
+    with get_conn() as conn:
+        pl = _can_access_playlist(conn, playlist_id, user_id)
+        if not pl:
+            return False
+        existing_rows = conn.execute(
+            "SELECT video_id FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC, added_at ASC",
+            (playlist_id,),
+        ).fetchall()
+        existing_order = [r["video_id"] for r in existing_rows]
+        existing_set = set(existing_order)
+        new_order = [vid for vid in clean_ids if vid in existing_set]
+        seen = set(new_order)
+        for vid in existing_order:
+            if vid not in seen:
+                new_order.append(vid)
+        for pos, vid in enumerate(new_order, start=1):
+            conn.execute(
+                "UPDATE playlist_tracks SET position = ? WHERE playlist_id = ? AND video_id = ?",
+                (pos, playlist_id, vid),
+            )
+        return True
+
+
+def add_tracks_to_playlist_batch(
+    playlist_id: str, tracks: list[dict[str, Any]], user_id: str = "default"
+) -> int:
+    if not tracks:
+        return 0
+    now = _now_iso()
+    with get_conn() as conn:
+        pl = _can_access_playlist(conn, playlist_id, user_id)
+        if not pl:
+            return 0
+        user_row = conn.execute("SELECT display_name, username FROM users WHERE id = ?", (user_id,)).fetchone()
+        added_by = (user_row["display_name"] or user_row["username"]) if user_row else ""
+        max_pos_row = conn.execute(
+            "SELECT COALESCE(MAX(position), 0) AS m FROM playlist_tracks WHERE playlist_id = ?",
+            (playlist_id,),
+        ).fetchone()
+        pos = int(max_pos_row["m"] or 0)
+        added = 0
+        for track in tracks:
+            vid = track.get("video_id")
+            if not vid:
+                continue
+            pos += 1
+            cur = conn.execute(
+                """
+                INSERT INTO playlist_tracks (playlist_id, video_id, title, artist, album, duration, thumbnail, position, added_at, added_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(playlist_id, video_id) DO NOTHING
+                """,
+                (
+                    playlist_id,
+                    vid,
+                    track["title"],
+                    track["artist"],
+                    track.get("album", ""),
+                    track.get("duration", ""),
+                    track.get("thumbnail", ""),
+                    pos,
+                    now,
+                    added_by,
+                ),
+            )
+            if cur.rowcount > 0:
+                added += 1
+        return added
+
+
 def add_playlist_collaborator(
     playlist_id: str, owner_user_id: str, target_username: str
 ) -> dict[str, Any]:

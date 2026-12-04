@@ -1,5 +1,5 @@
-import { useRef } from 'react';
-import { Heart, MoreHorizontal, Pause, Play } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { GripVertical, Heart, MoreHorizontal, Pause, Play } from 'lucide-react';
 import { api } from '../api';
 import type { Track } from '../types';
 import { TrackArt } from './TrackArt';
@@ -15,6 +15,7 @@ interface TrackTableProps {
   onOpenContextMenu: (track: Track, x: number, y: number, onRemove?: () => void) => void;
   onRemoveFromPlaylist?: (videoId: string) => void;
   onOpenArtist?: (artistName: string) => void;
+  onReorder?: (fromIndex: number, toIndex: number) => void;
 }
 
 export function TrackTable({
@@ -28,9 +29,12 @@ export function TrackTable({
   onOpenContextMenu,
   onRemoveFromPlaylist,
   onOpenArtist,
+  onReorder,
 }: TrackTableProps) {
   const longPressRef = useRef<number | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [overIdx, setOverIdx] = useState<number | null>(null);
 
   if (tracks.length === 0) {
     return (
@@ -66,6 +70,31 @@ export function TrackTable({
           return (
             <div
               key={menuKey}
+              draggable={Boolean(onReorder)}
+              onDragStart={(e) => {
+                if (!onReorder) return;
+                setDragIdx(idx);
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', String(idx));
+              }}
+              onDragOver={(e) => {
+                if (!onReorder) return;
+                e.preventDefault();
+                if (overIdx !== idx) setOverIdx(idx);
+              }}
+              onDrop={(e) => {
+                if (!onReorder) return;
+                e.preventDefault();
+                if (dragIdx !== null && dragIdx !== idx) {
+                  onReorder(dragIdx, idx);
+                }
+                setDragIdx(null);
+                setOverIdx(null);
+              }}
+              onDragEnd={() => {
+                setDragIdx(null);
+                setOverIdx(null);
+              }}
               onDoubleClick={() => (isCurrent ? onTogglePlay() : onPlayTrack(track, tracks))}
               onMouseEnter={() => {
                 if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
@@ -115,11 +144,23 @@ export function TrackTable({
                 }
               }}
               className={`group relative grid grid-cols-[40px_1fr_92px] sm:grid-cols-[48px_1fr_1fr_110px] lg:grid-cols-[48px_1.4fr_1fr_1fr_132px] items-center min-h-[54px] md:h-12 rounded-lg px-1.5 md:px-2 transition-colors duration-150 ${
-                isCurrent ? 'bg-[#242825]/85' : 'hover:bg-[#242825]'
-              }`}
+                overIdx === idx && dragIdx !== null && dragIdx !== idx
+                  ? 'border-t-2 border-[#8FB59E] bg-[#242825]/60'
+                  : isCurrent
+                  ? 'bg-[#242825]/85'
+                  : 'hover:bg-[#242825]'
+              } ${dragIdx === idx ? 'opacity-45' : ''}`}
             >
               {/* # / Play swap / EQ */}
-              <div className="flex items-center justify-center">
+              <div className="flex items-center justify-center gap-0.5">
+                {onReorder && (
+                  <span
+                    className="hidden group-hover:inline-flex cursor-grab text-[#6F7872] active:cursor-grabbing"
+                    title="Drag to reorder"
+                  >
+                    <GripVertical size={13} />
+                  </span>
+                )}
                 {isCurrent && isPlaying ? (
                   <>
                     <div className="flex h-3.5 items-end gap-[2px] group-hover:hidden">

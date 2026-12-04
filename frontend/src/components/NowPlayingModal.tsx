@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { PlaybackContext, SyncedLyricLine, Track, UserPlaylist } from '../types';
 import { formatTime, getCoverTemplate } from '../utils/coverArt';
+import { DraggableQueueList } from './DraggableQueueList';
 import { PlaybackFlowControls } from './PlaybackFlowControls';
 import { TrackArt } from './TrackArt';
 
@@ -46,6 +47,10 @@ interface NowPlayingModalProps {
   autoplaySimilar: boolean;
   onCrossfadeChange: (seconds: number) => void;
   onToggleAutoplaySimilar: () => void;
+  onReorderQueue: (fromIndex: number, toIndex: number) => void;
+  onRemoveQueueIndex: (index: number) => void;
+  onClearQueue: () => void;
+  onSaveQueueAsPlaylist: () => void;
   onClose: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -89,6 +94,10 @@ export function NowPlayingModal({
   autoplaySimilar,
   onCrossfadeChange,
   onToggleAutoplaySimilar,
+  onReorderQueue,
+  onRemoveQueueIndex,
+  onClearQueue,
+  onSaveQueueAsPlaylist,
   onClose,
   onTogglePlay,
   onPrev,
@@ -283,31 +292,15 @@ export function NowPlayingModal({
             onCrossfadeChange={onCrossfadeChange}
             onToggleAutoplaySimilar={onToggleAutoplaySimilar}
           />
-          <div className="space-y-1.5">
-          {queue.length === 0 ? (
-            <p className="text-[14px] text-[#6F7872]">Queue is empty.</p>
-          ) : (
-            queue.map((t, i) => (
-              <button
-                key={`${t.video_id}-${i}`}
-                type="button"
-                onClick={() => onSelectQueueTrack(t)}
-                className="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-[#242825] transition-colors"
-              >
-                <TrackArt
-                  videoId={t.video_id}
-                  src={t.thumbnail}
-                  className="h-10 w-10 shrink-0 rounded object-cover bg-[#1A1D1B]"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-medium text-[#E6EDE3]">{t.title}</div>
-                  <div className="truncate text-[12px] text-[#A3ACA5]">{t.artist}</div>
-                </div>
-                <span className="text-[11px] tabular-nums text-[#6F7872]">{t.duration || ''}</span>
-              </button>
-            ))
-          )}
-          </div>
+          <DraggableQueueList
+            queue={queue}
+            hasCurrentTrack={Boolean(track)}
+            onSelectTrack={onSelectQueueTrack}
+            onReorderQueue={onReorderQueue}
+            onRemoveQueueIndex={onRemoveQueueIndex}
+            onClearQueue={onClearQueue}
+            onSaveQueueAsPlaylist={onSaveQueueAsPlaylist}
+          />
         </div>
       );
     }
