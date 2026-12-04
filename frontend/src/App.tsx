@@ -164,6 +164,7 @@ export function App() {
   const restoredUserIdRef = useRef<string | null>(null);
   const autoPlayPendingRef = useRef(false);
   const trackRetryRef = useRef<{ videoId: string; attempts: number }>({ videoId: '', attempts: 0 });
+  const consecutiveErrorsRef = useRef(0);
   const unshuffledQueueRef = useRef<Track[] | null>(null);
   const activePlayRef = useRef<{
     videoId: string;
@@ -1162,6 +1163,7 @@ export function App() {
         }}
         onPlay={() => {
           autoPlayPendingRef.current = false;
+          consecutiveErrorsRef.current = 0;
           setIsPlaying(true);
           setIsAudioLoading(false);
           const p = activePlayRef.current;
@@ -1235,11 +1237,13 @@ export function App() {
           setIsAudioLoading(false);
           setIsPlaying(false);
           autoPlayPendingRef.current = false;
-          if (shouldContinue && queue.length > 0) {
+          consecutiveErrorsRef.current += 1;
+          if (shouldContinue && queue.length > 0 && consecutiveErrorsRef.current < 3) {
             showToast("Couldn't load track — skipping to next");
             handleNext();
           } else if (shouldContinue) {
-            setErrorMsg("Couldn't play this track. Try another.");
+            consecutiveErrorsRef.current = 0;
+            setErrorMsg("Couldn't load tracks right now. Please try again in a moment.");
           }
         }}
       />

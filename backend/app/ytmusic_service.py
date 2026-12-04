@@ -704,8 +704,19 @@ def resolve_audio_stream(video_id: str, blocking: bool = True) -> dict[str, Any]
             ydl_opts["js_runtimes"] = {"deno": {}, "node": {}}
             # yt-dlp[default] bundles yt-dlp-ejs locally, avoiding slow GitHub fetches
         url = f"https://www.youtube.com/watch?v={video_id}"
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+        except Exception as first_exc:
+            if not cookie_file and "confirm you" in str(first_exc).lower():
+                fallback_opts = {
+                    **ydl_opts,
+                    "extractor_args": {"youtube": {"player_client": ["tv_embedded", "android_vr"]}},
+                }
+                with yt_dlp.YoutubeDL(fallback_opts) as ydl:
+                    info = ydl.extract_info(url, download=False)
+            else:
+                raise
 
         stream_url = info.get("url")
         if not stream_url:
