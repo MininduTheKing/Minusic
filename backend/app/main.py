@@ -39,10 +39,11 @@ def run_smart_cache_cycle(warm_limit: int = 5) -> dict[str, Any]:
             if audio_cache.is_cached(vid):
                 continue
             try:
-                info = ytmusic_service.resolve_audio_stream(vid, use_cache=True)
+                info = ytmusic_service.resolve_audio_stream(vid, False)
                 if info and audio_cache.cache_stream_to_disk(vid, info):
                     warmed += 1
-            except Exception:
+            except Exception as exc:
+                print(f"[smart_cache] failed warming {vid}: {exc}", flush=True)
                 continue
     audio_cache.record_warmed_count(warmed)
     return audio_cache.get_last_sync_stats()
@@ -50,9 +51,12 @@ def run_smart_cache_cycle(warm_limit: int = 5) -> dict[str, Any]:
 
 async def _smart_cache_maintenance_loop() -> None:
     await asyncio.sleep(15)
+    first_run = True
     while True:
         try:
-            await anyio.to_thread.run_sync(run_smart_cache_cycle, 5)
+            limit = 25 if first_run else 10
+            first_run = False
+            await anyio.to_thread.run_sync(run_smart_cache_cycle, limit)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -972,7 +976,7 @@ def admin_audio_cache(_admin: str = Depends(get_current_admin)) -> dict[str, Any
 
 @app.post("/api/admin/cache/sync")
 async def admin_sync_audio_cache(_admin: str = Depends(get_current_admin)) -> dict[str, Any]:
-    stats = await anyio.to_thread.run_sync(run_smart_cache_cycle, 5)
+    stats = await anyio.to_thread.run_sync(run_smart_cache_cycle, 30)
     return {"stats": stats}
 
 

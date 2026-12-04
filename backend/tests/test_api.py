@@ -456,3 +456,29 @@ def test_smart_cache_retention_and_unused_eviction(tmp_path, monkeypatch):
     assert stats["evicted_unused"] == 1
     assert audio_cache.get_cached_audio("vid_unused") is None
     assert audio_cache.get_cached_audio("vid_most") is not None
+
+    # Verify run_smart_cache_cycle invokes resolve_audio_stream with valid args and warms uncached tracks
+    from app import main as app_main, ytmusic_service
+
+    called_with = []
+
+    def fake_resolve(vid, blocking=True):
+        called_with.append((vid, blocking))
+        return {"url": "http://example.com/a.webm", "mime_type": "audio/webm", "http_headers": {}}
+
+    def fake_download(vid, info):
+        tmp = audio_cache.begin_write(vid)
+        if tmp is None:
+            return False
+        tmp.write_bytes(b"z" * 40)
+        audio_cache.commit_write(vid, tmp, "audio/webm", 40)
+        return True
+
+    monkeypatch.setattr(ytmusic_service, "resolve_audio_stream", fake_resolve)
+    monkeypatch.setattr(audio_cache, "cache_stream_to_disk", fake_download)
+
+    cycle_stats = app_main.run_smart_cache_cycle(warm_limit=10)
+    assert cycle_stats["warmed"] >= 4
+    assert all(blocking is False for _, blocking in called_with)
+    assert audio_cache.is_cached("vid_repeat")
+    assert audio_cache.is_cached("vid_q1")
