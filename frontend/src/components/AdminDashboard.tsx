@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Database,
   Disc3,
+  HardDrive,
   Heart,
   KeyRound,
   LayoutDashboard,
@@ -25,12 +26,13 @@ import { adminApi, getAdminToken, setAdminToken } from '../api';
 import type {
   AdminActivityEvent,
   AdminAnalytics,
+  AdminCacheResponse,
   AdminOverview,
   AdminUserDetail,
   AdminUserSummary,
 } from '../types';
 
-type AdminTab = 'overview' | 'users' | 'activity' | 'analytics';
+type AdminTab = 'overview' | 'users' | 'activity' | 'analytics' | 'cache';
 
 function formatRelative(iso: string): string {
   if (!iso) return '—';
@@ -86,6 +88,7 @@ export function AdminDashboard() {
   const [activityTypeFilter, setActivityTypeFilter] = useState<'all' | 'play' | 'signup' | 'playlist_created'>('all');
 
   const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null);
+  const [cacheData, setCacheData] = useState<AdminCacheResponse | null>(null);
 
   // User detail drawer
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
@@ -99,16 +102,18 @@ export function AdminDashboard() {
     setLoading(true);
     setErrorMsg('');
     try {
-      const [ov, us, act, an] = await Promise.all([
+      const [ov, us, act, an, ch] = await Promise.all([
         adminApi.overview(),
         adminApi.users(userSearch, userSort),
         adminApi.activity(80, undefined, activitySearch),
         adminApi.analytics(12),
+        adminApi.cache(),
       ]);
       setOverview(ov);
       setUsers(us.users);
       setEvents(act.events);
       setAnalytics(an);
+      setCacheData(ch);
       setLastUpdated(new Date().toLocaleTimeString());
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load admin data.');
@@ -370,6 +375,11 @@ export function AdminDashboard() {
               { id: 'users', label: `Users (${users.length})`, icon: Users },
               { id: 'activity', label: 'Activity Feed', icon: Activity },
               { id: 'analytics', label: 'Top Content', icon: BarChart3 },
+              {
+                id: 'cache',
+                label: `Audio Cache (${cacheData?.items.length ?? 0})`,
+                icon: HardDrive,
+              },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -883,6 +893,114 @@ export function AdminDashboard() {
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* AUDIO CACHE TAB */}
+        {tab === 'cache' && cacheData && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="rounded-2xl border border-[#2C312E] bg-[#121413] p-5">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#6F7872]">
+                  Cached Songs
+                </span>
+                <p className="mt-1.5 text-2xl font-semibold text-[#E6EDE3]">
+                  {cacheData.items.length}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-[#2C312E] bg-[#121413] p-5">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#6F7872]">
+                  Disk Used
+                </span>
+                <p className="mt-1.5 text-2xl font-semibold text-[#8FB59E]">
+                  {(cacheData.total_bytes / (1024 * 1024)).toFixed(1)} MB
+                </p>
+              </div>
+              <div className="rounded-2xl border border-[#2C312E] bg-[#121413] p-5">
+                <span className="text-[11px] font-medium uppercase tracking-wider text-[#6F7872]">
+                  LRU Cap
+                </span>
+                <p className="mt-1.5 text-2xl font-semibold text-[#E6EDE3]">
+                  {(cacheData.max_bytes / (1024 * 1024 * 1024)).toFixed(1)} GB
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl border border-[#2C312E] bg-[#121413]">
+              <table className="w-full text-left text-[13px]">
+                <thead className="border-b border-[#2C312E] text-[11px] uppercase tracking-wider text-[#6F7872]">
+                  <tr>
+                    <th className="px-4 py-3">Track</th>
+                    <th className="px-4 py-3">Format</th>
+                    <th className="px-4 py-3 text-right">Size</th>
+                    <th className="px-4 py-3">Last Accessed</th>
+                    <th className="px-4 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#2C312E]/60">
+                  {cacheData.items.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-10 text-center text-[#6F7872]">
+                        No tracks cached on disk yet. Songs cache automatically as they finish streaming.
+                      </td>
+                    </tr>
+                  ) : (
+                    cacheData.items.map((item) => (
+                      <tr key={item.video_id} className="hover:bg-[#1A1D1B] transition-colors">
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-3">
+                            {item.thumbnail ? (
+                              <img
+                                src={item.thumbnail}
+                                alt=""
+                                className="h-9 w-9 rounded-md object-cover bg-[#1A1D1B]"
+                              />
+                            ) : (
+                              <div className="flex h-9 w-9 items-center justify-center rounded-md bg-[#1A1D1B] text-[#6F7872]">
+                                <Music2 size={14} />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="truncate font-medium text-[#E6EDE3]">{item.title}</p>
+                              <p className="truncate text-[11px] text-[#6F7872]">
+                                {item.artist || item.video_id}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-[#A3ACA5]">{item.content_type}</td>
+                        <td className="px-4 py-3 text-right font-medium text-[#E6EDE3]">
+                          {(item.size_bytes / (1024 * 1024)).toFixed(2)} MB
+                        </td>
+                        <td className="px-4 py-3 text-[#A3ACA5]">
+                          {formatRelative(item.last_accessed)}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await adminApi.deleteCacheItem(item.video_id);
+                              setCacheData((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      items: prev.items.filter((i) => i.video_id !== item.video_id),
+                                      total_bytes: Math.max(0, prev.total_bytes - item.size_bytes),
+                                    }
+                                  : prev
+                              );
+                            }}
+                            className="rounded-lg px-2.5 py-1 text-[11px] text-[#A3ACA5] hover:bg-[#242825] hover:text-[#C98A82] transition-colors"
+                          >
+                            Evict
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         )}

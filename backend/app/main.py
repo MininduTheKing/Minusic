@@ -871,3 +871,40 @@ def admin_analytics(
     _admin: str = Depends(get_current_admin),
 ) -> dict[str, Any]:
     return db.admin_top_content(limit=limit)
+
+
+@app.get("/api/admin/cache")
+def admin_audio_cache(_admin: str = Depends(get_current_admin)) -> dict[str, Any]:
+    from datetime import datetime, timezone
+
+    raw = audio_cache.list_cached_items()
+    items = raw["items"]
+    vids = [str(it["video_id"]) for it in items]
+    meta_map = db.admin_lookup_tracks_metadata(vids)
+    enriched = []
+    for it in items:
+        vid = str(it["video_id"])
+        m = meta_map.get(vid, {})
+        ts = datetime.fromtimestamp(float(it["last_accessed"]), tz=timezone.utc).isoformat()
+        enriched.append(
+            {
+                "video_id": vid,
+                "title": m.get("title", vid),
+                "artist": m.get("artist", ""),
+                "thumbnail": m.get("thumbnail", ""),
+                "size_bytes": it["size_bytes"],
+                "content_type": it["content_type"],
+                "last_accessed": ts,
+            }
+        )
+    return {
+        "items": enriched,
+        "total_bytes": raw["total_bytes"],
+        "max_bytes": raw["max_bytes"],
+    }
+
+
+@app.delete("/api/admin/cache/{video_id}")
+def admin_delete_cache_item(video_id: str, _admin: str = Depends(get_current_admin)) -> dict[str, bool]:
+    deleted = audio_cache.delete_cached_item(video_id)
+    return {"deleted": deleted}

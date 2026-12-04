@@ -123,3 +123,41 @@ def evict_if_needed() -> None:
                 total -= size
             except OSError:
                 continue
+
+
+def list_cached_items() -> dict[str, object]:
+    if not CACHE_DIR.exists():
+        return {"items": [], "total_bytes": 0, "max_bytes": MAX_CACHE_BYTES}
+    items: list[dict[str, object]] = []
+    total_bytes = 0
+    for p in CACHE_DIR.glob("*.bin"):
+        try:
+            st = p.stat()
+            vid = p.stem
+            meta_file = _meta_path(vid)
+            ctype = "audio/webm"
+            if meta_file.exists():
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                ctype = str(meta.get("content_type") or ctype)
+            total_bytes += st.st_size
+            items.append(
+                {
+                    "video_id": vid,
+                    "size_bytes": st.st_size,
+                    "content_type": ctype,
+                    "last_accessed": st.st_mtime,
+                }
+            )
+        except Exception:
+            continue
+    items.sort(key=lambda x: float(x["last_accessed"]), reverse=True)
+    return {"items": items, "total_bytes": total_bytes, "max_bytes": MAX_CACHE_BYTES}
+
+
+def delete_cached_item(video_id: str) -> bool:
+    bin_path = _data_path(video_id)
+    meta_path = _meta_path(video_id)
+    existed = bin_path.exists() or meta_path.exists()
+    bin_path.unlink(missing_ok=True)
+    meta_path.unlink(missing_ok=True)
+    return existed

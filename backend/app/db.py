@@ -1528,6 +1528,36 @@ def admin_top_content(limit: int = 12) -> dict[str, Any]:
     }
 
 
+def admin_lookup_tracks_metadata(video_ids: list[str]) -> dict[str, dict[str, str]]:
+    if not video_ids:
+        return {}
+    clean_ids = [v for v in dict.fromkeys(video_ids) if v]
+    if not clean_ids:
+        return {}
+    placeholders = ",".join("?" for _ in clean_ids)
+    meta: dict[str, dict[str, str]] = {}
+    with get_conn() as conn:
+        for tbl in ("play_history", "liked_songs", "playlist_tracks"):
+            rows = conn.execute(
+                f"""
+                SELECT video_id, MAX(title) AS title, MAX(artist) AS artist, MAX(thumbnail) AS thumbnail
+                FROM {tbl}
+                WHERE video_id IN ({placeholders})
+                GROUP BY video_id
+                """,
+                tuple(clean_ids),
+            ).fetchall()
+            for r in rows:
+                vid = r["video_id"]
+                if vid not in meta:
+                    meta[vid] = {
+                        "title": r["title"] or vid,
+                        "artist": r["artist"] or "",
+                        "thumbnail": r["thumbnail"] or "",
+                    }
+    return meta
+
+
 def _parse_duration_seconds(raw: str | None) -> int:
     if not raw:
         return 210

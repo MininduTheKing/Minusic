@@ -93,6 +93,27 @@ export interface PlaylistDetail {
   tracks: Track[];
 }
 
+export interface AdminCacheItem {
+  video_id: string;
+  title: string;
+  artist: string;
+  thumbnail: string;
+  size_bytes: number;
+  content_type: string;
+  last_accessed: string;
+}
+
+export interface AdminCacheResponse {
+  items: AdminCacheItem[];
+  total_bytes: number;
+  max_bytes: number;
+}
+
+export interface PlaybackContext {
+  label: string;
+  name: string;
+}
+
 export type ActiveView =
   | { type: 'home' }
   | { type: 'search' }

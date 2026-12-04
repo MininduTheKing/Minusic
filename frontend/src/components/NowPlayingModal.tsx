@@ -17,7 +17,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { SyncedLyricLine, Track, UserPlaylist } from '../types';
+import type { PlaybackContext, SyncedLyricLine, Track, UserPlaylist } from '../types';
 import { formatTime, getCoverTemplate } from '../utils/coverArt';
 import { TrackArt } from './TrackArt';
 
@@ -40,6 +40,7 @@ interface NowPlayingModalProps {
   volume: number;
   muted: boolean;
   isArtistFollowed: boolean;
+  playbackContext?: PlaybackContext | null;
   onClose: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -78,6 +79,7 @@ export function NowPlayingModal({
   volume,
   muted,
   isArtistFollowed,
+  playbackContext,
   onClose,
   onTogglePlay,
   onPrev,
@@ -408,13 +410,20 @@ export function NowPlayingModal({
         <div className="md:hidden mx-auto mb-2.5 h-1 w-10 rounded-full bg-[#E6EDE3]/25" />
 
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <img src="/assets/minusic-mark.svg" alt="" className="h-5 w-5" />
-            <span className="text-[12px] font-medium uppercase tracking-[0.08em] text-[#A3ACA5]">
-              Now Playing
-            </span>
+          <div className="flex items-center gap-3 min-w-0">
+            <img src="/assets/minusic-mark.svg" alt="" className="h-5 w-5 shrink-0" />
+            <div className="min-w-0">
+              <span className="block text-[10px] font-medium uppercase tracking-[0.1em] text-[#A3ACA5]">
+                {playbackContext?.label || 'NOW PLAYING'}
+              </span>
+              {playbackContext?.name && (
+                <span className="block truncate max-w-[200px] sm:max-w-xs text-[13px] font-semibold text-[#E6EDE3] leading-tight">
+                  {playbackContext.name}
+                </span>
+              )}
+            </div>
             {sleepMinutesLeft !== null && (
-              <span className="flex items-center gap-1 rounded-full bg-[#1A1D1B]/90 border border-[#2C312E] px-2.5 py-0.5 text-[11px] text-[#8FB59E]">
+              <span className="flex shrink-0 items-center gap-1 rounded-full bg-[#1A1D1B]/90 border border-[#2C312E] px-2.5 py-0.5 text-[11px] text-[#8FB59E]">
                 <Clock size={11} />
                 {sleepMinutesLeft}m
               </span>

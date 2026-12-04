@@ -42,6 +42,7 @@ import type {
   DiscoverItem,
   DiscoverShelf,
   FavoriteArtist,
+  PlaybackContext,
   PlaylistDetail,
   SyncedLyricLine,
   Track,
@@ -193,6 +194,9 @@ export function App() {
   const [duration, setDuration] = useState<number>(savedSession?.duration || 0);
   const [shuffle, setShuffle] = useState<boolean>(Boolean(savedSession?.shuffle));
   const [repeat, setRepeat] = useState<boolean>(Boolean(savedSession?.repeat));
+  const [playbackContext, setPlaybackContext] = useState<PlaybackContext | null>(
+    savedSession?.playbackContext || null
+  );
   const [volume, setVolume] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('minusic_volume');
@@ -233,10 +237,11 @@ export function App() {
           queue: queue.slice(0, 20),
           shuffle,
           repeat,
+          playbackContext,
         })
       );
     } catch {}
-  }, [currentTrack, currentUser, Math.floor(currentTime / 2), duration, queue, shuffle, repeat]);
+  }, [currentTrack, currentUser, Math.floor(currentTime / 2), duration, queue, shuffle, repeat, playbackContext]);
 
   useEffect(() => {
     try {
@@ -480,7 +485,7 @@ export function App() {
     async (
       track: Track,
       contextList?: Track[],
-      options?: { preserveQueue?: boolean; shuffleOverride?: boolean }
+      options?: { preserveQueue?: boolean; shuffleOverride?: boolean; context?: PlaybackContext }
     ) => {
       flushPlayProgress();
       activePlayRef.current = {
@@ -546,6 +551,49 @@ export function App() {
 
       const hasContext = Boolean(contextList && contextList.length > 0);
       if (!preserveQueue) {
+        if (options?.context) {
+          setPlaybackContext(options.context);
+        } else if (activeView.type === 'user-playlist') {
+          setPlaybackContext({
+            label: detailView?.is_blend ? 'PLAYING FROM BLEND' : 'PLAYING FROM PLAYLIST',
+            name: detailView?.name || detailView?.title || 'Playlist',
+          });
+        } else if (activeView.type === 'ytm-playlist') {
+          setPlaybackContext({
+            label: 'PLAYING FROM PLAYLIST',
+            name: detailView?.title || detailView?.name || 'Playlist',
+          });
+        } else if (activeView.type === 'ytm-album') {
+          setPlaybackContext({
+            label: 'PLAYING FROM ALBUM',
+            name: detailView?.title || 'Album',
+          });
+        } else if (activeView.type === 'artist-mix') {
+          setPlaybackContext({
+            label: 'PLAYING FROM ARTIST RADIO',
+            name: activeView.artistName,
+          });
+        } else if (activeView.type === 'artist-profile') {
+          setPlaybackContext({
+            label: 'PLAYING FROM ARTIST',
+            name: artistProfileData?.name || activeView.artistName || track.artist,
+          });
+        } else if (activeView.type === 'likes') {
+          setPlaybackContext({ label: 'PLAYING FROM COLLECTION', name: 'Liked Songs' });
+        } else if (activeView.type === 'stats') {
+          setPlaybackContext({ label: 'PLAYING FROM STATS', name: 'Your Top Songs' });
+        } else if (activeView.type === 'search') {
+          setPlaybackContext({
+            label: 'PLAYING FROM SEARCH',
+            name: searchQuery.trim() || track.title,
+          });
+        } else {
+          setPlaybackContext({
+            label: 'PLAYING FROM RADIO',
+            name: `${track.title} Radio`,
+          });
+        }
+
         if (hasContext && contextList) {
           const idx = contextList.findIndex((t) => t.video_id === track.video_id);
           if (isShuffled) {
@@ -577,7 +625,18 @@ export function App() {
         // Non-fatal
       }
     },
-    [currentTrack, muted, volume, playbackRate, shuffle, flushPlayProgress]
+    [
+      activeView,
+      artistProfileData,
+      currentTrack,
+      detailView,
+      flushPlayProgress,
+      muted,
+      playbackRate,
+      searchQuery,
+      shuffle,
+      volume,
+    ]
   );
 
   const handleTogglePlay = useCallback(() => {
@@ -2285,6 +2344,7 @@ export function App() {
         sleepMinutesLeft={sleepMinutesLeft}
         volume={volume}
         muted={muted}
+        playbackContext={playbackContext}
         isArtistFollowed={
           currentTrack
             ? favoriteArtistNames.has(currentTrack.artist.split(',')[0].trim().toLowerCase())

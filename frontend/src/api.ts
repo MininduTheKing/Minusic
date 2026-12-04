@@ -1,6 +1,7 @@
 import type {
   AdminActivityEvent,
   AdminAnalytics,
+  AdminCacheResponse,
   AdminOverview,
   AdminUserDetail,
   AdminUserSummary,
@@ -296,4 +297,9 @@ export const adminApi = {
   },
   analytics: (limit = 12) =>
     adminRequest<AdminAnalytics>(`/api/admin/analytics?limit=${limit}`),
+  cache: () => adminRequest<AdminCacheResponse>('/api/admin/cache'),
+  deleteCacheItem: (videoId: string) =>
+    adminRequest<{ deleted: boolean }>(`/api/admin/cache/${encodeURIComponent(videoId)}`, {
+      method: 'DELETE',
+    }),
 };
