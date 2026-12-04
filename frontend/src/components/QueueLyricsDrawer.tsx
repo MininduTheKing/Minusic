@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import type { Track } from '../types';
+import { PlaybackFlowControls } from './PlaybackFlowControls';
 import { TrackArt } from './TrackArt';
 
 interface QueueLyricsDrawerProps {
@@ -8,6 +9,10 @@ interface QueueLyricsDrawerProps {
   queue: Track[];
   lyrics: string;
   lyricsLoading: boolean;
+  crossfadeSeconds: number;
+  autoplaySimilar: boolean;
+  onCrossfadeChange: (seconds: number) => void;
+  onToggleAutoplaySimilar: () => void;
   onClose: () => void;
   onSelectTrack: (track: Track) => void;
   onOpenContextMenu: (track: Track, x: number, y: number) => void;
@@ -19,6 +24,10 @@ export function QueueLyricsDrawer({
   queue,
   lyrics,
   lyricsLoading,
+  crossfadeSeconds,
+  autoplaySimilar,
+  onCrossfadeChange,
+  onToggleAutoplaySimilar,
   onClose,
   onSelectTrack,
   onOpenContextMenu,
@@ -52,6 +61,12 @@ export function QueueLyricsDrawer({
         <div className="flex-1 overflow-y-auto p-4">
           {mode === 'queue' ? (
             <div className="space-y-4">
+              <PlaybackFlowControls
+                crossfadeSeconds={crossfadeSeconds}
+                autoplaySimilar={autoplaySimilar}
+                onCrossfadeChange={onCrossfadeChange}
+                onToggleAutoplaySimilar={onToggleAutoplaySimilar}
+              />
               {currentTrack && (
                 <div>
                   <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.08em] text-[#6F7872]">

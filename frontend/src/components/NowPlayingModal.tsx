@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { PlaybackContext, SyncedLyricLine, Track, UserPlaylist } from '../types';
 import { formatTime, getCoverTemplate } from '../utils/coverArt';
+import { PlaybackFlowControls } from './PlaybackFlowControls';
 import { TrackArt } from './TrackArt';
 
 interface NowPlayingModalProps {
@@ -41,6 +42,10 @@ interface NowPlayingModalProps {
   muted: boolean;
   isArtistFollowed: boolean;
   playbackContext?: PlaybackContext | null;
+  crossfadeSeconds: number;
+  autoplaySimilar: boolean;
+  onCrossfadeChange: (seconds: number) => void;
+  onToggleAutoplaySimilar: () => void;
   onClose: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
@@ -80,6 +85,10 @@ export function NowPlayingModal({
   muted,
   isArtistFollowed,
   playbackContext,
+  crossfadeSeconds,
+  autoplaySimilar,
+  onCrossfadeChange,
+  onToggleAutoplaySimilar,
   onClose,
   onTogglePlay,
   onPrev,
@@ -267,7 +276,14 @@ export function NowPlayingModal({
 
     if (activeTab === 'queue') {
       return (
-        <div className="space-y-1.5">
+        <div className="space-y-3">
+          <PlaybackFlowControls
+            crossfadeSeconds={crossfadeSeconds}
+            autoplaySimilar={autoplaySimilar}
+            onCrossfadeChange={onCrossfadeChange}
+            onToggleAutoplaySimilar={onToggleAutoplaySimilar}
+          />
+          <div className="space-y-1.5">
           {queue.length === 0 ? (
             <p className="text-[14px] text-[#6F7872]">Queue is empty.</p>
           ) : (
@@ -291,6 +307,7 @@ export function NowPlayingModal({
               </button>
             ))
           )}
+          </div>
         </div>
       );
     }
