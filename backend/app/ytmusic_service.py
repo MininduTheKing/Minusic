@@ -697,11 +697,16 @@ def resolve_audio_stream(video_id: str, blocking: bool = True) -> dict[str, Any]
             "extract_flat": False,
             "socket_timeout": 8,
             "retries": 1,
+            "js_runtimes": {"deno": {}, "node": {}},
         }
+        pot_url = os.getenv("MINUSIC_POT_URL", "").strip()
+        if pot_url:
+            ydl_opts["extractor_args"] = {
+                "youtubepot-bgutilhttp": {"base_url": [pot_url]},
+            }
         cookie_file = _get_cookies_file()
         if cookie_file:
             ydl_opts["cookiefile"] = cookie_file
-            ydl_opts["js_runtimes"] = {"deno": {}, "node": {}}
             # yt-dlp[default] bundles yt-dlp-ejs locally, avoiding slow GitHub fetches
         url = f"https://www.youtube.com/watch?v={video_id}"
         try:
@@ -709,10 +714,9 @@ def resolve_audio_stream(video_id: str, blocking: bool = True) -> dict[str, Any]
                 info = ydl.extract_info(url, download=False)
         except Exception as first_exc:
             if not cookie_file and "confirm you" in str(first_exc).lower():
-                fallback_opts = {
-                    **ydl_opts,
-                    "extractor_args": {"youtube": {"player_client": ["tv_embedded", "android_vr"]}},
-                }
+                existing_args = dict(ydl_opts.get("extractor_args") or {})
+                existing_args["youtube"] = {"player_client": ["tv_embedded", "android_vr"]}
+                fallback_opts = {**ydl_opts, "extractor_args": existing_args}
                 with yt_dlp.YoutubeDL(fallback_opts) as ydl:
                     info = ydl.extract_info(url, download=False)
             else:

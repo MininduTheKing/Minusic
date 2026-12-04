@@ -1,4 +1,9 @@
 services:
+  bgutil-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    restart: unless-stopped
+    init: true
+
   minusic-api:
     build: .
     restart: unless-stopped
@@ -8,8 +13,11 @@ services:
       - PORT=8000
       - DENO_V8_FLAGS=--max-old-space-size=256
       - MINUSIC_MAX_CONCURRENT_EXTRACTIONS=${MINUSIC_MAX_CONCURRENT_EXTRACTIONS:-2}
+      - MINUSIC_POT_URL=http://bgutil-provider:4416
     volumes:
       - ./data:/app/data
+    depends_on:
+      - bgutil-provider
 
   caddy:
     image: caddy:2-alpine
