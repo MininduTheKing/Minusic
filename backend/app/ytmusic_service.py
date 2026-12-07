@@ -643,9 +643,21 @@ def _get_cookies_file() -> str | None:
     if not b64:
         return None
     cookie_path = Path(__file__).resolve().parent.parent / "data" / "yt_cookies.txt"
-    if not cookie_path.exists():
+    try:
+        cookie_bytes = base64.b64decode(b64, validate=True)
+    except Exception as exc:
+        raise ValueError("MINUSIC_YT_COOKIES_B64 must contain valid base64 data") from exc
+    if not cookie_bytes.startswith(b"# Netscape HTTP Cookie File"):
+        raise ValueError("MINUSIC_YT_COOKIES_B64 must decode to a Netscape cookie file")
+
+    # backend/data is a persistent Docker volume, so refreshing the container does
+    # not remove the previous cookie file. Keep it synchronized with the current
+    # environment value instead of only creating it once.
+    if not cookie_path.exists() or cookie_path.read_bytes() != cookie_bytes:
         cookie_path.parent.mkdir(parents=True, exist_ok=True)
-        cookie_path.write_bytes(base64.b64decode(b64))
+        tmp_path = cookie_path.with_suffix(".tmp")
+        tmp_path.write_bytes(cookie_bytes)
+        tmp_path.replace(cookie_path)
     return str(cookie_path)
 
 
