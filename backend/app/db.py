@@ -652,6 +652,24 @@ def get_playlist(playlist_id: str, user_id: str = "default") -> dict[str, Any] |
         }
 
 
+def get_shared_playlist(playlist_id: str) -> dict[str, Any] | None:
+    """Return only the playlist content explicitly addressed by a share link."""
+    with get_conn() as conn:
+        pl = conn.execute(
+            "SELECT id, name, description FROM playlists WHERE id = ?", (playlist_id,)
+        ).fetchone()
+        if not pl:
+            return None
+        tracks = conn.execute(
+            """SELECT video_id, title, artist, album, duration, thumbnail
+               FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC, id ASC""",
+            (playlist_id,),
+        ).fetchall()
+        return {"id": pl["id"], "name": pl["name"], "title": pl["name"],
+                "description": pl["description"], "author": "Shared by a Minusic listener",
+                "tracks": [dict(t) for t in tracks]}
+
+
 def delete_playlist(playlist_id: str, user_id: str = "default") -> bool:
     with get_conn() as conn:
         exists = conn.execute(

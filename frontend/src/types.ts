@@ -134,6 +134,7 @@ export type ActiveView =
   | { type: 'library' }
   | { type: 'likes' }
   | { type: 'user-playlist'; id: string }
+  | { type: 'shared-playlist'; id: string }
   | { type: 'ytm-playlist'; browseId: string }
   | { type: 'ytm-album'; browseId: string }
   | { type: 'artist-mix'; artistName: string }

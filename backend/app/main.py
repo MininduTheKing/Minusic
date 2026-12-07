@@ -389,6 +389,19 @@ def radio(video_id: str, authorization: str | None = Header(default=None)) -> di
         raise HTTPException(status_code=502, detail=f"Couldn't load radio: {exc}") from exc
 
 
+@app.get("/api/track/{video_id}")
+def get_track(video_id: str) -> dict[str, Any]:
+    try:
+        track = ytmusic_service.get_track(video_id)
+        if not track:
+            raise HTTPException(status_code=404, detail="Track not found")
+        return track
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Couldn't load track: {exc}") from exc
+
+
 @app.get("/api/lyrics/{browse_id}")
 def lyrics(browse_id: str) -> dict[str, Any]:
     try:
@@ -682,6 +695,14 @@ def get_playlist_detail(playlist_id: str, user_id: str = Depends(get_current_use
     pl = db.get_playlist(playlist_id, user_id=user_id)
     if not pl:
         raise HTTPException(status_code=404, detail="Playlist not found")
+    return pl
+
+
+@app.get("/api/shared/playlists/{playlist_id}")
+def get_shared_playlist(playlist_id: str) -> dict[str, Any]:
+    pl = db.get_shared_playlist(playlist_id)
+    if not pl:
+        raise HTTPException(status_code=404, detail="Shared playlist not found")
     return pl
 
 

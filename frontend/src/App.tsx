@@ -13,6 +13,7 @@ import {
   Radio,
   RefreshCw,
   Search as SearchIcon,
+  Share2,
   Shuffle,
   Sparkles,
   Trash2,
@@ -77,6 +78,7 @@ export function App() {
     rafId: null,
   });
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const deepLinkHandledRef = useRef(false);
 
   // Auth state
   const [authChecking, setAuthChecking] = useState(true);
@@ -455,6 +457,10 @@ export function App() {
         })
         .catch(() => setDetailView(null))
         .finally(() => setDetailLoading(false));
+    } else if (activeView.type === 'shared-playlist') {
+      setDetailLoading(true);
+      api.getSharedPlaylist(activeView.id).then(setDetailView).catch(() => setDetailView(null))
+        .finally(() => setDetailLoading(false));
     } else if (activeView.type === 'ytm-playlist') {
       setDetailLoading(true);
       api
@@ -713,6 +719,18 @@ export function App() {
       volume,
     ]
   );
+
+  useEffect(() => {
+    if (deepLinkHandledRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const trackId = params.get('track');
+    const playlistId = params.get('playlist');
+    if (!trackId && !playlistId) return;
+    deepLinkHandledRef.current = true;
+    if (playlistId) navigate({ type: 'shared-playlist', id: playlistId });
+    else if (trackId) api.getTrack(trackId).then((track) => startTrack(track, [track]))
+      .catch(() => showToast("Couldn't open this shared track"));
+  }, [navigate, showToast, startTrack]);
 
   const handleTogglePlay = useCallback(() => {
     const audio = audioRef.current;
@@ -2339,6 +2357,7 @@ export function App() {
             {/* STATS / WRAPPED ANYTIME VIEW */}
             {activeView.type === 'stats' && (
               <StatsView
+                currentUser={currentUser}
                 onPlayTrack={startTrack}
                 onOpenArtist={(artistName) => navigate({ type: 'artist-profile', artistName })}
                 onPlaylistSaved={(playlistId) => {
@@ -2395,7 +2414,7 @@ export function App() {
             )}
 
             {/* PLAYLIST / ALBUM / ARTIST MIX DETAIL VIEW */}
-            {(activeView.type === 'user-playlist' ||
+            {(activeView.type === 'user-playlist' || activeView.type === 'shared-playlist' ||
               activeView.type === 'ytm-playlist' ||
               activeView.type === 'ytm-album' ||
               activeView.type === 'artist-mix') && (
@@ -2470,6 +2489,16 @@ export function App() {
                           </>
                         )}
                       </div>
+                    )}
+                    {activeView.type === 'user-playlist' && (
+                      <button type="button" onClick={() => {
+                        const url = `${window.location.origin}/?playlist=${encodeURIComponent(activeView.id)}`;
+                        if (!navigator.clipboard) { showToast('Clipboard is unavailable'); return; }
+                        navigator.clipboard.writeText(url).then(() => showToast('Playlist link copied'))
+                          .catch(() => showToast('Could not copy playlist link'));
+                      }} className="mb-4 flex h-9 items-center gap-2 rounded-full border border-[#2C312E] bg-[#1A1D1B] px-3.5 text-[12px] text-[#E6EDE3] hover:border-[#8FB59E]/50">
+                        <Share2 size={14} className="text-[#8FB59E]" /> Share
+                      </button>
                     )}
                     {detailView.tracks.length > 0 && (
                       <div className="mb-4 max-w-xs">
@@ -2658,8 +2687,9 @@ export function App() {
         }}
         onGoToArtistRadio={(artistName) => navigate({ type: 'artist-profile', artistName })}
         onCopyLink={(t) => {
-          navigator.clipboard?.writeText(`https://music.youtube.com/watch?v=${t.video_id}`);
-          showToast('Track link copied');
+          if (!navigator.clipboard) { showToast('Clipboard is unavailable'); return; }
+          navigator.clipboard.writeText(`${window.location.origin}/?track=${encodeURIComponent(t.video_id)}`)
+            .then(() => showToast('Minusic track link copied')).catch(() => showToast('Could not copy track link'));
         }}
       />
 
@@ -2816,8 +2846,9 @@ export function App() {
           }
         }}
         onCopyLink={(t) => {
-          navigator.clipboard?.writeText(`https://music.youtube.com/watch?v=${t.video_id}`);
-          showToast('Track link copied');
+          if (!navigator.clipboard) { showToast('Clipboard is unavailable'); return; }
+          navigator.clipboard.writeText(`${window.location.origin}/?track=${encodeURIComponent(t.video_id)}`)
+            .then(() => showToast('Minusic track link copied')).catch(() => showToast('Could not copy track link'));
         }}
       />
 

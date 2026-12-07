@@ -112,6 +112,10 @@ export const api = {
       `/api/radio/${encodeURIComponent(videoId)}`
     ),
 
+  getTrack: (videoId: string) => request<Track>(`/api/track/${encodeURIComponent(videoId)}`),
+  getSharedPlaylist: (playlistId: string) =>
+    request<PlaylistDetail>(`/api/shared/playlists/${encodeURIComponent(playlistId)}`),
+
   lyrics: (browseId: string) =>
     request<{ lyrics: string; source: string }>(`/api/lyrics/${encodeURIComponent(browseId)}`),
 

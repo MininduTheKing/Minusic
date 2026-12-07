@@ -8,6 +8,7 @@ import {
   Moon,
   Music2,
   Play,
+  Share2,
   Sparkles,
   Sun,
   Sunrise,
@@ -23,6 +24,7 @@ interface StatsViewProps {
   onOpenArtist: (artistName: string) => void;
   onPlaylistSaved: (playlistId: string) => void;
   onToast: (msg: string) => void;
+  currentUser?: { display_name: string } | null;
 }
 
 const PERIOD_LABELS: { id: StatsPeriod; label: string }[] = [
@@ -37,11 +39,39 @@ export function StatsView({
   onOpenArtist,
   onPlaylistSaved,
   onToast,
+  currentUser,
 }: StatsViewProps) {
   const [period, setPeriod] = useState<StatsPeriod>('all');
   const [stats, setStats] = useState<UserListeningStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [savingPlaylist, setSavingPlaylist] = useState(false);
+  const [sharingCard, setSharingCard] = useState(false);
+
+  const shareStoryCard = async () => {
+    if (!stats || sharingCard) return;
+    setSharingCard(true);
+    try {
+      const canvas = document.createElement('canvas'); canvas.width = 1080; canvas.height = 1920;
+      const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Canvas unavailable');
+      const bg = ctx.createLinearGradient(0, 0, 1080, 1920); bg.addColorStop(0, '#1E2A23'); bg.addColorStop(1, '#0B0D0C');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, 1080, 1920);
+      ctx.fillStyle = '#8FB59E'; ctx.font = '600 30px system-ui'; ctx.fillText('MINUSIC · YOUR SOUND', 84, 112);
+      ctx.fillStyle = '#E6EDE3'; ctx.font = '700 68px Georgia'; ctx.fillText((currentUser?.display_name || 'Your listening').slice(0, 24), 84, 230);
+      ctx.fillStyle = '#A3ACA5'; ctx.font = '36px system-ui'; ctx.fillText(PERIOD_LABELS.find(p => p.id === period)?.label || 'All Time', 84, 294);
+      const metrics = [[stats.summary.total_minutes.toLocaleString(), 'MINUTES'], [stats.summary.total_plays.toLocaleString(), 'PLAYS'], [String(stats.summary.longest_streak_days), 'DAY STREAK']];
+      metrics.forEach(([value,label], i) => { const x=84+i*310; ctx.fillStyle='#1A1D1B'; ctx.beginPath(); ctx.roundRect(x,360,280,190,24); ctx.fill(); ctx.fillStyle='#8FB59E'; ctx.font='700 48px system-ui'; ctx.fillText(value,x+24,445); ctx.fillStyle='#A3ACA5'; ctx.font='22px system-ui'; ctx.fillText(label,x+24,500); });
+      ctx.fillStyle='#E6EDE3'; ctx.font='700 38px Georgia'; ctx.fillText('TOP TRACKS',84,660);
+      stats.top_tracks.slice(0,5).forEach((t,i)=>{const y=730+i*112;ctx.fillStyle='#8FB59E';ctx.font='600 28px system-ui';ctx.fillText(String(i+1),88,y);ctx.fillStyle='#E6EDE3';ctx.fillText(t.title.slice(0,36),150,y);ctx.fillStyle='#A3ACA5';ctx.font='22px system-ui';ctx.fillText(t.artist.slice(0,42),150,y+36);});
+      ctx.fillStyle='#E6EDE3'; ctx.font='700 38px Georgia'; ctx.fillText('TOP ARTISTS',84,1360);
+      stats.top_artists.slice(0,5).forEach((a,i)=>{const y=1430+i*70;ctx.fillStyle='#8FB59E';ctx.font='600 26px system-ui';ctx.fillText(String(i+1),88,y);ctx.fillStyle='#E6EDE3';ctx.fillText(a.artist.slice(0,42),150,y);});
+      ctx.fillStyle='#6F7872';ctx.font='24px system-ui';ctx.fillText('Listen closer · minusic.vercel.app',84,1830);
+      const blob = await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('PNG rendering failed')),'image/png'));
+      const file=new File([blob],'minusic-your-sound.png',{type:'image/png'});
+      if(navigator.share && navigator.canShare?.({files:[file]})) await navigator.share({files:[file],title:'My Minusic listening stats'});
+      else {const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=file.name;a.click();URL.revokeObjectURL(url);onToast('Story card downloaded');}
+    } catch (e) { if (!(e instanceof DOMException && e.name==='AbortError')) onToast("Couldn't create story card"); }
+    finally {setSharingCard(false);}
+  };
 
   const loadStats = useCallback(async (p: StatsPeriod) => {
     setLoading(true);
@@ -167,7 +197,9 @@ export function StatsView({
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 rounded-2xl sm:rounded-full border border-[#2C312E] bg-[#1A1D1B] p-1 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-1 self-start sm:self-auto">
+          <button type="button" onClick={() => void shareStoryCard()} disabled={sharingCard} className="flex h-9 items-center gap-2 rounded-full border border-[#2C312E] bg-[#1A1D1B] px-3.5 text-[12px] font-medium text-[#E6EDE3] hover:border-[#8FB59E]/50 disabled:opacity-50"><Share2 size={14} className="text-[#8FB59E]" />{sharingCard ? 'Preparing…' : 'Share Story Card'}</button>
+          <div className="flex items-center gap-1 rounded-full border border-[#2C312E] bg-[#1A1D1B] p-1">
           {PERIOD_LABELS.map((p) => (
             <button
               key={p.id}
@@ -182,6 +214,7 @@ export function StatsView({
               {p.label}
             </button>
           ))}
+          </div>
         </div>
       </div>
 

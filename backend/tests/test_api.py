@@ -507,3 +507,40 @@ def test_playlist_reorder_and_batch_create():
 
         detail = client.get(f"/api/library/playlists/{pid}").json()
         assert [t["video_id"] for t in detail["tracks"]] == ["v3", "v1", "v2"]
+
+
+def test_public_shared_playlist_returns_only_shareable_content():
+    with TestClient(app) as client:
+        reg = client.post(
+            "/api/auth/register",
+            json={"username": "shareowner", "display_name": "Share Owner", "password": "password1"},
+        ).json()
+        headers = {"Authorization": f"Bearer {reg['token']}"}
+        pl = client.post(
+            "/api/library/playlists",
+            json={"name": "Public Mix", "description": "For friends", "tracks": [
+                {"video_id": "share1", "title": "Song", "artist": "Artist"}
+            ]},
+            headers=headers,
+        ).json()
+
+        response = client.get(f"/api/shared/playlists/{pl['id']}")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["name"] == "Public Mix"
+        assert data["tracks"][0]["video_id"] == "share1"
+        assert "owner" not in data
+        assert "collaborators" not in data
+        assert client.get("/api/shared/playlists/missing").status_code == 404
+
+
+def test_public_track_lookup(monkeypatch):
+    from app import ytmusic_service
+
+    monkeypatch.setattr(ytmusic_service, "get_track", lambda video_id: {
+        "video_id": video_id, "title": "Song", "artist": "Artist"
+    })
+    with TestClient(app) as client:
+        response = client.get("/api/track/shared-video")
+        assert response.status_code == 200
+        assert response.json()["video_id"] == "shared-video"

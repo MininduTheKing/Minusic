@@ -183,6 +183,22 @@ def normalize_track(item: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def get_track(video_id: str) -> dict[str, Any] | None:
+    """Resolve a shared YouTube video ID to normalized track metadata."""
+    song = _ytm.get_song(video_id)
+    details = song.get("videoDetails") or {}
+    if details.get("videoId"):
+        return {
+            "video_id": details["videoId"],
+            "title": details.get("title") or "Untitled",
+            "artist": details.get("author") or "Unknown Artist",
+            "album": "",
+            "duration": str(int(details.get("lengthSeconds") or 0)),
+            "thumbnail": _pick_thumbnail((details.get("thumbnail") or {}).get("thumbnails")),
+        }
+    return normalize_track(song)
+
+
 def search_music(query: str, filter_type: str = "songs", limit: int = 25) -> dict[str, Any]:
     allowed = {"songs", "albums", "playlists", "artists"}
     f = filter_type if filter_type in allowed else "songs"
